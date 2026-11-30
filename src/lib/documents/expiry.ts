@@ -7,7 +7,7 @@
 import { and, asc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { document, signer } from "../db/schema.ts";
-import type { CanceledRecipient } from "./cancellation.ts";
+import type { CanceledRecipient, RequestSender } from "./cancellation.ts";
 import { awaitingSigners, pendingCancellation } from "./cancellation.ts";
 import { appendProvenance } from "./documentService.ts";
 
@@ -112,6 +112,8 @@ export interface ExpiredDocument {
   ownerEmail: string | null;
   /** signers who still held a live link, to tell it expired */
   recipients: CanceledRecipient[];
+  /** who sent it, so those signers can reply to them */
+  sender: RequestSender;
   signed: string[];
   unsigned: string[];
 }
@@ -158,6 +160,7 @@ export const expireDue = async (
       documentName: doc.name,
       ownerEmail: doc.ownerEmail,
       recipients: pending.recipients,
+      sender: pending.sender,
       signed: signers.filter((s) => s.status === "signed").map((s) => s.name),
       unsigned: signers.filter((s) => s.status !== "signed").map((s) => s.name),
     });

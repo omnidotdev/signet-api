@@ -3,6 +3,12 @@ import { asc, eq } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { document, signer } from "../db/schema.ts";
 
+/** Who sent a request, so a canceled signer can reply to them */
+export interface RequestSender {
+  name: string | null;
+  email: string | null;
+}
+
 /** A signer to tell that a request they were sent no longer stands */
 export interface CanceledRecipient {
   signerId: string;
@@ -53,17 +59,27 @@ export const pendingCancellation = async (
   db: Db,
   documentId: string,
   excludeSignerId?: string,
-): Promise<{ documentName: string; recipients: CanceledRecipient[] }> => {
+): Promise<{
+  documentName: string;
+  recipients: CanceledRecipient[];
+  sender: RequestSender;
+}> => {
   const [doc] = await db
     .select({
       name: document.name,
       status: document.status,
       signingMode: document.signingMode,
+      ownerName: document.ownerName,
+      ownerEmail: document.ownerEmail,
     })
     .from(document)
     .where(eq(document.id, documentId));
+  const sender = {
+    name: doc?.ownerName ?? null,
+    email: doc?.ownerEmail ?? null,
+  };
   if (doc?.status !== "sent") {
-    return { documentName: doc?.name ?? "", recipients: [] };
+    return { documentName: doc?.name ?? "", recipients: [], sender };
   }
   const signers = await db
     .select({
@@ -78,6 +94,7 @@ export const pendingCancellation = async (
     .orderBy(asc(signer.orderIndex));
   return {
     documentName: doc.name,
+    sender,
     recipients: awaitingSigners(
       signers,
       doc.signingMode === "sequential",
