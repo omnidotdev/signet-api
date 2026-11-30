@@ -8,7 +8,7 @@
         "@aws-sdk/client-s3": "^3.1071.0",
         "@omnidotdev/providers": "github:omnidotdev/providers#v0.2.0",
         "@pdf-lib/fontkit": "1.1.1",
-        "@signpdf/placeholder-pdf-lib": "4.0.0",
+        "@signpdf/placeholder-pdf-lib": "4.1.0",
         "@signpdf/signer-p12": "4.0.0",
         "@signpdf/signpdf": "4.0.0",
         "drizzle-orm": "0.45.4",
@@ -319,13 +319,13 @@
 
     "@pnpm/deps.graph-sequencer": ["@pnpm/deps.graph-sequencer@1100.0.1", "", {}, "sha512-pOr5+q1fLYKwFN3LAJuGZEnfXDcQ73zqgDHMtGy+K+uIoUqyY+6MeDCWFwfu+4EFuq76I5EPFofoNAI+Bmmq4A=="],
 
-    "@signpdf/placeholder-pdf-lib": ["@signpdf/placeholder-pdf-lib@4.0.0", "", { "dependencies": { "@signpdf/utils": "^4.0.0" }, "peerDependencies": { "pdf-lib": "^1.17.1" } }, "sha512-5EGTe4RVulLaxDi1ta2v42+M3rhy55LmgpSZUWTTspUpXAfhsjyhE+dUINXz6wYKtjDoY+Qz2yR9kD2xOPSTCw=="],
+    "@signpdf/placeholder-pdf-lib": ["@signpdf/placeholder-pdf-lib@4.1.0", "", { "dependencies": { "@signpdf/utils": "^4.1.0" }, "peerDependencies": { "pdf-lib": "^1.17.1" } }, "sha512-77ThhW1UQWQ9pqPyIsBmtISPeeVahBlVT2Lttl1nZ4MEAFLk0XOsWTsobrj3EAqpqnbZyDSpijP/dm8BNtp/uA=="],
 
     "@signpdf/signer-p12": ["@signpdf/signer-p12@4.0.0", "", { "dependencies": { "@signpdf/utils": "^4.0.0" }, "peerDependencies": { "node-forge": "^1.3.3" } }, "sha512-Gv3x2t8O/53diT8fDeNcZ2/6YJjqN/BSGDi3zF94Jc/2i5v0dxd5aSuz+GFDezYde86JglRArsDPkIXgIQ/+cg=="],
 
     "@signpdf/signpdf": ["@signpdf/signpdf@4.0.0", "", { "dependencies": { "@signpdf/utils": "^4.0.0" } }, "sha512-jvNFqZ0zEJX6OxRoLrgjl31DOrnG9k7QbYvGyvwTl542WGZUx1iKqGVqqXF9VsqTrUi5iz+JIwYL26ZPMwl6Xg=="],
 
-    "@signpdf/utils": ["@signpdf/utils@4.0.0", "", {}, "sha512-4uiNqyHTVnXGYK+zhwLKrsykX3d4f0mlbzykyI0BGiNVIZssHo61KmwWzUEbAcE//TpheUd2xD7yA8mjxIpaZg=="],
+    "@signpdf/utils": ["@signpdf/utils@4.1.0", "", {}, "sha512-/rA3jnn/og52FeGFH4Y0SGhxzUyAHoE5cHG/v7dJEg5Y4R6WNUkbkSRMEN2s+j3OPej3ALC0+Xbc1Uu4ffTyYw=="],
 
     "@sinclair/typebox": ["@sinclair/typebox@0.34.52", "", {}, "sha512-XiMQh7qqVlxZzcVD+kkGMNGMzcTrDMLWI7S4x7z1MkCkbDPrekpZXEUK0eZqZFMuHQg2a2DZOcDIh9o5v3Gonw=="],
 
@@ -562,6 +562,10 @@
     "yaml": ["yaml@2.9.1", "", { "bin": { "yaml": "bin.mjs" } }, "sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw=="],
 
     "@esbuild-kit/core-utils/esbuild": ["esbuild@0.18.20", "", { "optionalDependencies": { "@esbuild/android-arm": "0.18.20", "@esbuild/android-arm64": "0.18.20", "@esbuild/android-x64": "0.18.20", "@esbuild/darwin-arm64": "0.18.20", "@esbuild/darwin-x64": "0.18.20", "@esbuild/freebsd-arm64": "0.18.20", "@esbuild/freebsd-x64": "0.18.20", "@esbuild/linux-arm": "0.18.20", "@esbuild/linux-arm64": "0.18.20", "@esbuild/linux-ia32": "0.18.20", "@esbuild/linux-loong64": "0.18.20", "@esbuild/linux-mips64el": "0.18.20", "@esbuild/linux-ppc64": "0.18.20", "@esbuild/linux-riscv64": "0.18.20", "@esbuild/linux-s390x": "0.18.20", "@esbuild/linux-x64": "0.18.20", "@esbuild/netbsd-x64": "0.18.20", "@esbuild/openbsd-x64": "0.18.20", "@esbuild/sunos-x64": "0.18.20", "@esbuild/win32-arm64": "0.18.20", "@esbuild/win32-ia32": "0.18.20", "@esbuild/win32-x64": "0.18.20" }, "hasInstallScript": true, "bin": { "esbuild": "bin/esbuild" } }, "sha512-ceqxoedUrcayh7Y7ZX6NdbbDzGROiyVBgC4PriJThBKSVPWnnFHZAkfI1lJT8QFkOwH4qOS2SJkS4wvpGl8BpA=="],
+
+    "@signpdf/signer-p12/@signpdf/utils": ["@signpdf/utils@4.0.0", "", {}, "sha512-4uiNqyHTVnXGYK+zhwLKrsykX3d4f0mlbzykyI0BGiNVIZssHo61KmwWzUEbAcE//TpheUd2xD7yA8mjxIpaZg=="],
+
+    "@signpdf/signpdf/@signpdf/utils": ["@signpdf/utils@4.0.0", "", {}, "sha512-4uiNqyHTVnXGYK+zhwLKrsykX3d4f0mlbzykyI0BGiNVIZssHo61KmwWzUEbAcE//TpheUd2xD7yA8mjxIpaZg=="],
 
     "pdf-lib/tslib": ["tslib@1.14.1", "", {}, "sha512-Xni35NKzjgMrwevysHTCArtLDpPvye8zV/0E4EyYn43P7/7qvQwPh9BGkHewbMulVntbigmcT7rdX3BNo9wRJg=="],
 
