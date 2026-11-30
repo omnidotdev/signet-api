@@ -31,7 +31,7 @@ import {
   signedKey,
   storePdf,
 } from "../storage/pdfStore.ts";
-import type { CanceledRecipient } from "./cancellation.ts";
+import type { CanceledRecipient, RequestSender } from "./cancellation.ts";
 import { pendingCancellation } from "./cancellation.ts";
 import type { CertificateData } from "./certificate.ts";
 import { buildCompletionCertificate } from "./certificate.ts";
@@ -3164,6 +3164,8 @@ export interface DeclineResult {
   ownerEmail?: string | null;
   /** the other signers whose live links the decline voided */
   canceled?: CanceledRecipient[];
+  /** who sent it, so those signers can reply to them */
+  sender?: RequestSender;
 }
 
 /**
@@ -3198,7 +3200,7 @@ export const declineByToken = async (
     return { ok: false, error: "expired" };
 
   // the decline voids everyone else's link too, so note who to tell first
-  const { recipients: canceled } = await pendingCancellation(
+  const { recipients: canceled, sender } = await pendingCancellation(
     db,
     doc.id,
     sgn.id,
@@ -3223,6 +3225,7 @@ export const declineByToken = async (
     signerName: sgn.name,
     ownerEmail: doc.ownerEmail,
     canceled,
+    sender,
   };
 };
 

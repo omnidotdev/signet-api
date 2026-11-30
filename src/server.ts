@@ -289,6 +289,7 @@ const runExpiry = async (now: Date) => {
         signerName: r.name,
         documentName: doc.documentName,
         reason: "expired",
+        sender: doc.sender,
       });
     }
     if (doc.ownerEmail) {
@@ -363,6 +364,7 @@ const notifyCanceled = (
       signerName: r.name,
       documentName: pending.documentName,
       reason,
+      sender: pending.sender,
     });
   }
 };
@@ -378,6 +380,7 @@ const notifyAfterDecline = (
     {
       documentName: result.documentName ?? "",
       recipients: result.canceled ?? [],
+      sender: result.sender ?? { name: null, email: null },
     },
     "declined",
   );
@@ -1135,6 +1138,7 @@ if (hasDb) {
             signerName: previous.name,
             documentName: before.documentName,
             reason: "removed",
+            sender: before.sender,
           });
         }
         // a reissued link invalidates the old email, so send the fresh one
@@ -1269,6 +1273,7 @@ if (hasDb) {
             signerName: removed.name,
             documentName: before.documentName,
             reason: "removed",
+            sender: before.sender,
           });
         }
         return { ok: true };

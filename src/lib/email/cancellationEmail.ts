@@ -10,6 +10,8 @@ export interface CancellationEmail {
    * this signer (or moved the request to another address), or it expired
    */
   reason: "withdrawn" | "declined" | "removed" | "expired";
+  /** who sent the request; with an address, replies go to them */
+  sender?: { name: string | null; email: string | null } | null;
 }
 
 const REASON_TEXT: Record<CancellationEmail["reason"], string> = {
@@ -19,7 +21,18 @@ const REASON_TEXT: Record<CancellationEmail["reason"], string> = {
   expired: "expired before it was signed",
 };
 
-const renderBody = (input: CancellationEmail): string =>
+/** The footer line: reply to the sender when their address is known */
+const contactNote = (input: CancellationEmail): string => {
+  if (!input.sender?.email) {
+    return "If you were expecting to sign this, contact the sender.";
+  }
+  const who = input.sender.name?.trim()
+    ? escapeHtml(input.sender.name.trim())
+    : "the sender";
+  return `If you were expecting to sign this, reply to this email to reach ${who}.`;
+};
+
+export const renderCancellation = (input: CancellationEmail): string =>
   emailShell({
     title: `${input.reason === "expired" ? "Expired" : "Canceled"}: ${escapeHtml(input.documentName)}`,
     heading:
@@ -27,7 +40,7 @@ const renderBody = (input: CancellationEmail): string =>
         ? "This signature request expired"
         : "This signature request was canceled",
     body: `<p style="margin:0;">Hi ${escapeHtml(input.signerName)}, the request to sign <strong>${escapeHtml(input.documentName)}</strong> ${REASON_TEXT[input.reason]}. The link in the earlier email no longer works, and there is nothing you need to do.</p>`,
-    note: "If you were expecting to sign this, contact the sender.",
+    note: contactNote(input),
   });
 
 /**
@@ -42,8 +55,9 @@ export const sendCancellationEmail = async (
     await notifications.sendEmail({
       to: input.to,
       subject: `${input.reason === "expired" ? "Expired" : "Canceled"}: ${input.documentName}`,
-      body: renderBody(input),
+      body: renderCancellation(input),
       html: true,
+      ...(input.sender?.email ? { replyTo: input.sender.email } : {}),
     });
   } catch (err) {
     console.warn("[signet] cancellation email failed", err);
