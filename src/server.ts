@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { Elysia, t } from "elysia";
+import { createAccountExportRoutes } from "./lib/accountExport/routes.ts";
 import {
   createApiKey,
   createRateLimiter,
@@ -429,6 +430,10 @@ const app = new Elysia()
     set.status = 500;
     return { ok: false, error: "internal_error" };
   })
+  // "Download your data": Gatekeeper fetches Signet's part of a person's
+  // archive with its own service key. Mounted before the session and API key
+  // resolution below, which would otherwise read its bearer as an API key
+  .use(hasDb ? createAccountExportRoutes({ getDb }) : new Elysia())
   // Resolve the signed-in sender. The signet-app front end proxies signed-in
   // requests server-to-server with no cookie, passing the user's identity in
   // headers authenticated by a shared service key; everything else reads the
