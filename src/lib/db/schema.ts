@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   boolean,
@@ -72,38 +73,46 @@ export const document = pgTable("document", {
 });
 
 /** A party asked to sign a document */
-export const signer = pgTable("signer", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  documentId: uuid("document_id")
-    .notNull()
-    .references(() => document.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  email: text("email"),
-  /** capability token embedded in the signer's shareable link */
-  signToken: text("sign_token").notNull(),
-  /** optional access code the signer must enter to open the document */
-  accessCode: text("access_code"),
-  /** pending | viewed | signed | declined */
-  status: text("status").notNull().default("pending"),
-  orderIndex: integer("order_index").notNull().default(0),
-  /** hex color used to tint this signer's fields in the editor */
-  color: text("color"),
-  /** base64 PNG of a drawn signature, stamped into this signer's fields */
-  signatureImage: text("signature_image"),
-  /** handwriting style of a typed signature (see signatureFonts), null = classic */
-  signatureFont: text("signature_font"),
-  /** when this signer was last reminded, to rate-limit reminder emails */
-  lastReminderAt: timestamp("last_reminder_at", { withTimezone: true }),
-  signedAt: timestamp("signed_at", { withTimezone: true }),
-  /** bcrypt hash of the signer's current one-time verification code, if issued */
-  otpCodeHash: text("otp_code_hash"),
-  /** when the current one-time code expires; a code past this is never accepted */
-  otpExpiresAt: timestamp("otp_expires_at", { withTimezone: true }),
-  /** when this signer's identity was verified by one-time code; sticky once set */
-  otpVerifiedAt: timestamp("otp_verified_at", { withTimezone: true }),
-  /** failed attempts against the current code, to lock out brute force */
-  otpAttempts: integer("otp_attempts").notNull().default(0),
-});
+export const signer = pgTable(
+  "signer",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => document.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    email: text("email"),
+    /** capability token embedded in the signer's shareable link */
+    signToken: text("sign_token").notNull(),
+    /** optional access code the signer must enter to open the document */
+    accessCode: text("access_code"),
+    /** pending | viewed | signed | declined */
+    status: text("status").notNull().default("pending"),
+    orderIndex: integer("order_index").notNull().default(0),
+    /** hex color used to tint this signer's fields in the editor */
+    color: text("color"),
+    /** base64 PNG of a drawn signature, stamped into this signer's fields */
+    signatureImage: text("signature_image"),
+    /** handwriting style of a typed signature (see signatureFonts), null = classic */
+    signatureFont: text("signature_font"),
+    /** when this signer was last reminded, to rate-limit reminder emails */
+    lastReminderAt: timestamp("last_reminder_at", { withTimezone: true }),
+    signedAt: timestamp("signed_at", { withTimezone: true }),
+    /** bcrypt hash of the signer's current one-time verification code, if issued */
+    otpCodeHash: text("otp_code_hash"),
+    /** when the current one-time code expires; a code past this is never accepted */
+    otpExpiresAt: timestamp("otp_expires_at", { withTimezone: true }),
+    /** when this signer's identity was verified by one-time code; sticky once set */
+    otpVerifiedAt: timestamp("otp_verified_at", { withTimezone: true }),
+    /** failed attempts against the current code, to lock out brute force */
+    otpAttempts: integer("otp_attempts").notNull().default(0),
+  },
+  (t) => [
+    // A person's "Download your data" archive finds the documents sent to their
+    // address; mail is delivered case-insensitively, so the lookup is too
+    index("signer_lower_email_idx").on(sql`lower(${t.email})`),
+  ],
+);
 
 /** One tamper-evident provenance event in a document's history */
 export const signatureEvent = pgTable("signature_event", {

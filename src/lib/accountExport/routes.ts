@@ -11,6 +11,17 @@ export interface AccountExportRoutesDeps {
   serviceKey?: () => string | undefined;
 }
 
+/** A plausible single email address, or null */
+const parseEmail = (value: string | null): string | null => {
+  const address = value?.trim();
+
+  return address &&
+    address.length <= 320 &&
+    /^[^\s@,<>]+@[^\s@,<>]+$/.test(address)
+    ? address
+    : null;
+};
+
 /**
  * Signet's part of a person's "Download your data" archive.
  * `GET /account-export/:userId?personalWorkspaceId=<uuid>`
@@ -23,7 +34,8 @@ export interface AccountExportRoutesDeps {
  * unset every call is refused. Mounted ahead of the session and API key
  * resolution, so the service key is never looked up as an API key.
  *
- * Answers `{ product, exportedAt, user, workspace, notIncluded }` as JSON
+ * Answers `{ product, exportedAt, user, documentsSentToYou, workspace,
+ * notIncluded }` as JSON
  * streamed while it is read (no Content-Length), so an export of any size
  * never sits in memory whole. Carries no signing link, access code, token,
  * key, or PDF bytes
@@ -74,6 +86,9 @@ export const createAccountExportRoutes = ({
           db: getDb(),
           userId,
           personalWorkspaceId,
+          // Gatekeeper sends the address only once it is verified, in a
+          // header so it never lands in a URL or an access log
+          verifiedEmail: parseEmail(request.headers.get("x-account-email")),
         });
       } catch (error) {
         console.error("[signet] account export failed:", error);

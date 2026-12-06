@@ -178,12 +178,78 @@ describe("content", () => {
       apiKeys: [],
       documents: [],
     });
+    expect(body.documentsSentToYou).toBeNull();
     expect(body.workspace).toBeNull();
     expect(body.notIncluded.length).toBeGreaterThan(0);
     for (const entry of body.notIncluded) {
       expect(Object.keys(entry).sort()).toEqual(["how", "what"]);
     }
   });
+
+  test(
+    "lists documents sent to a verified address with only the person's part",
+    async () => {
+      const sender = randomUUID();
+      const request = await createMultiSignerRequest(db, {
+        name: "Offer Letter",
+        pdf,
+        signers: [
+          { name: "Me", email: "Me@Example.com" },
+          { name: "Other Signer", email: "other@example.com" },
+        ],
+        ownerId: sender,
+        ownerEmail: "hr@example.org",
+        senderName: "HR",
+        organizationId: randomUUID(),
+      });
+      const [me] = request.signers;
+      if (!me) throw new Error("no signer");
+      const signed = await signByToken(db, serviceSigner, me.signToken, "Me", {
+        consent: true,
+        actor: { ip: "203.0.113.9", userAgent: "TestBrowser/1.0" },
+      });
+      expect(signed.ok).toBe(true);
+      // A draft never went to anyone
+      await createMultiSignerRequest(db, {
+        name: "Unsent Draft",
+        pdf,
+        signers: [{ name: "Me", email: "me@example.com" }],
+        ownerId: sender,
+        draft: true,
+      });
+
+      const exportWith = (email?: string) =>
+        exportRequest(`/account-export/${userId}`, {
+          authorization: `Bearer ${KEY}`,
+          ...(email === undefined ? {} : { "x-account-email": email }),
+        });
+
+      const text = await (await exportWith("me@example.com")).text();
+      const body = JSON.parse(text);
+
+      expect(body.documentsSentToYou).toHaveLength(1);
+      const [sent] = body.documentsSentToYou;
+      expect(sent.document).toMatchObject({
+        id: request.id,
+        name: "Offer Letter",
+        sender: { email: "hr@example.org" },
+      });
+      expect(sent.you).toMatchObject({ name: "Me", status: "signed" });
+      expect(sent.yourActivity.map((e: { type: string }) => e.type)).toContain(
+        "document.signed",
+      );
+      // Other signers and every credential stay out
+      expect(text).not.toContain("other@example.com");
+      expect(text).not.toContain(me.signToken);
+      expect(text).not.toContain("Unsent Draft");
+
+      for (const email of [undefined, "", "not an address"]) {
+        const withoutAddress = await readJson(await exportWith(email));
+        expect(withoutAddress.documentsSentToYou).toBeNull();
+      }
+    },
+    SLOW,
+  );
 
   test("lists an empty personal workspace", async () => {
     const body = await readJson(await exportFor(userId, workspaceId));
