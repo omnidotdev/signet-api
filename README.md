@@ -136,6 +136,15 @@ fields, audit trails, and stored PDFs, and the API keys scoped to it (Gatekeeper
 with `IDP_WEBHOOK_SECRET`). Templates and saved signatures belong to a person's
 account, not a workspace, and stay.
 
+A person's "Download your data" archive (built by Gatekeeper) includes Signet's
+part from `GET /account-export/:userId?personalWorkspaceId=<id>`, called with
+`Authorization: Bearer <ACCOUNT_EXPORT_SERVICE_KEY>` (unset, every call is
+refused). It lists the person's saved signature, templates, API keys, and
+documents sent outside a workspace, and every document in their personal
+workspace with its signers, fields, and audit trail. It never carries a signing
+link, access code, one-time code, key secret, or PDF bytes, and is streamed as
+it is read.
+
 ## Try it
 
 ```sh
