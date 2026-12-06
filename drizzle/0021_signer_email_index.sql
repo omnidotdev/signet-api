@@ -1,0 +1,1 @@
+CREATE INDEX "signer_lower_email_idx" ON "signer" USING btree (lower("email"));

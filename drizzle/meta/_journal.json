@@ -148,6 +148,13 @@
       "when": 1794810473630,
       "tag": "0020_flawless_bastion",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796582888568,
+      "tag": "0021_signer_email_index",
+      "breakpoints": true
     }
   ]
 }

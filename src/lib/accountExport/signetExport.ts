@@ -12,7 +12,7 @@
  */
 
 import type { SQL } from "drizzle-orm";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Db } from "../db/client.ts";
 import {
@@ -62,8 +62,8 @@ const SIGNET_NOT_INCLUDED = [
     how: "Only a fingerprint of each key is kept and the secret is shown once when the key is made. Make a new key in Signet if you need one.",
   },
   {
-    what: "Documents other people sent you to sign",
-    how: "They belong to the sender. Your signing email links to each one, and the signed copy is emailed to every signer when everyone has signed.",
+    what: "The files, other signers, and full history of documents other people sent you to sign",
+    how: "Each one is listed under documentsSentToYou with your own part in it. The document belongs to its sender: your signing email links to it, and the signed copy is emailed to every signer when everyone has signed.",
   },
   {
     what: "Documents in team workspaces",
@@ -460,10 +460,178 @@ const userSection = (
   ),
 });
 
+/** The signer columns the export reads for a document sent to the person */
+const sentToYouColumns = {
+  id: signer.id,
+  documentId: document.id,
+  documentName: document.name,
+  documentStatus: document.status,
+  senderName: document.ownerName,
+  senderEmail: document.ownerEmail,
+  message: document.message,
+  hasSignedPdf: documentColumns.hasSignedPdf,
+  sentAt: document.sentAt,
+  expiresAt: document.expiresAt,
+  name: signer.name,
+  email: signer.email,
+  status: signer.status,
+  orderIndex: signer.orderIndex,
+  signatureFont: signer.signatureFont,
+  hasSignatureImage: sql<boolean>`(${signer.signatureImage} is not null)`,
+  signedAt: signer.signedAt,
+  identityVerifiedAt: signer.otpVerifiedAt,
+  createdAt: document.createdAt,
+  cursor: cursorOf(document.createdAt),
+};
+
+type SentToYouRow = Awaited<ReturnType<typeof readSentToYouPage>>[number];
+
+/**
+ * A page of the signer places held by `address` on documents someone else
+ * sent. Matched case-insensitively, as mail is delivered; drafts were never
+ * sent to anyone, and the person's own documents are exported in full already
+ */
+const readSentToYouPage = (
+  db: Db,
+  userId: string,
+  address: string,
+  after: Cursor | undefined,
+  limit: number,
+) =>
+  db
+    .select(sentToYouColumns)
+    .from(signer)
+    .innerJoin(document, eq(document.id, signer.documentId))
+    .where(
+      and(
+        sql`lower(${signer.email}) = lower(${address})`,
+        isNotNull(document.sentAt),
+        sql`${document.ownerId} is distinct from ${userId}`,
+        after
+          ? sql`(${document.createdAt}, ${signer.id}) > (${after.cursor}::timestamptz, ${after.id}::uuid)`
+          : undefined,
+      ),
+    )
+    .orderBy(asc(document.createdAt), asc(signer.id))
+    .limit(limit);
+
+/**
+ * The person's own part in one page of documents sent to them: the fields they
+ * filled, and the audit events that name their address (viewing, identity
+ * checks, signing). Other signers' details stay with the sender
+ */
+const sentToYouChildren = async (
+  db: Db,
+  address: string,
+  rows: SentToYouRow[],
+) => {
+  if (rows.length === 0) return [];
+
+  const [fields, events] = await Promise.all([
+    db
+      .select({
+        signerId: field.signerId,
+        type: field.type,
+        page: field.page,
+        value: field.value,
+        required: field.required,
+      })
+      .from(field)
+      .where(
+        inArray(
+          field.signerId,
+          rows.map((row) => row.id),
+        ),
+      )
+      .orderBy(asc(field.page), asc(field.id)),
+    db
+      .select({
+        documentId: signatureEvent.documentId,
+        type: signatureEvent.type,
+        data: signatureEvent.data,
+        createdAt: signatureEvent.createdAt,
+      })
+      .from(signatureEvent)
+      .where(
+        and(
+          inArray(
+            signatureEvent.documentId,
+            rows.map((row) => row.documentId),
+          ),
+          sql`lower(${signatureEvent.data}->>'email') = lower(${address})`,
+        ),
+      )
+      .orderBy(asc(signatureEvent.documentId), asc(signatureEvent.index)),
+  ]);
+
+  const eventsOf = byDocument(events);
+
+  return rows.map((row) => ({
+    document: {
+      id: row.documentId,
+      name: row.documentName,
+      status: row.documentStatus,
+      sender: { name: row.senderName, email: row.senderEmail },
+      message: row.message,
+      hasSignedPdf: Boolean(row.hasSignedPdf),
+      sentAt: isoTimestamp(row.sentAt),
+      expiresAt: isoTimestamp(row.expiresAt),
+    },
+    you: {
+      name: row.name,
+      email: row.email,
+      status: row.status,
+      order: row.orderIndex,
+      signatureFont: row.signatureFont,
+      hasSignatureImage: Boolean(row.hasSignatureImage),
+      signedAt: isoTimestamp(row.signedAt),
+      identityVerifiedAt: isoTimestamp(row.identityVerifiedAt),
+    },
+    yourFields: fields
+      .filter((f) => f.signerId === row.id)
+      .map((f) => ({
+        type: f.type,
+        page: f.page,
+        required: f.required,
+        value: f.value,
+      })),
+    yourActivity: (eventsOf.get(row.documentId) ?? []).map((event) => ({
+      type: event.type,
+      data: event.data,
+      at: isoTimestamp(event.createdAt),
+    })),
+  }));
+};
+
+/** Every document sent to the person's address, with their part in each */
+async function* documentsSentTo(db: Db, userId: string, address: string) {
+  let after: Cursor | undefined;
+
+  for (;;) {
+    const page = await readSentToYouPage(
+      db,
+      userId,
+      address,
+      after,
+      DOCUMENT_PAGE_SIZE,
+    );
+
+    yield* await sentToYouChildren(db, address, page);
+
+    const last = page.at(-1);
+
+    if (page.length < DOCUMENT_PAGE_SIZE || !last) return;
+
+    after = last;
+  }
+}
+
 export interface SignetExportArgs {
   db: Db;
   userId: string;
   personalWorkspaceId?: string;
+  /** The person's verified email address, when Gatekeeper sent one */
+  verifiedEmail?: string | null;
   now?: Date;
 }
 
@@ -478,6 +646,7 @@ export const buildSignetExport = async ({
   db,
   userId,
   personalWorkspaceId,
+  verifiedEmail,
   now = new Date(),
 }: SignetExportArgs): Promise<JsonPart> => {
   const savedSignature = await readSavedSignature(db, userId);
@@ -486,6 +655,10 @@ export const buildSignetExport = async ({
     product: "Signet",
     exportedAt: now.toISOString(),
     user: userSection(db, userId, savedSignature),
+    // Only with a verified address: an unverified one could be someone else's
+    documentsSentToYou: verifiedEmail
+      ? documentsSentTo(db, userId, verifiedEmail)
+      : null,
     workspace: personalWorkspaceId
       ? {
           id: personalWorkspaceId,
