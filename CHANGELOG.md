@@ -1,5 +1,21 @@
 # @omnidotdev/signet-api
 
+## 0.10.0
+
+### Minor Changes
+
+- [#127](https://github.com/omnidotdev/signet-api/pull/127) [`655628a`](https://github.com/omnidotdev/signet-api/commit/655628a06fb7f4238cdc593e3d540eeebf5e95fa) Thanks [@coopbri](https://github.com/coopbri)! - Signet now contributes to Omni's "Download your data" archive. Gatekeeper fetches `GET /account-export/:userId?personalWorkspaceId=<id>` with its own service key (`ACCOUNT_EXPORT_SERVICE_KEY`, sent as a bearer token; sessions and API keys are never accepted, and the route answers 503 while the key is unset). The answer lists what Signet keeps about the person (their saved signature's details, templates and their field layouts, API keys without their secrets, and documents sent outside a workspace) and every document in their personal workspace with its status, signers, fields, and tamper-evident audit trail. It never carries a signing link, access code, one-time code, key secret, or PDF or signature image bytes, says what is left out and how to get it, and is streamed as it is read, so a large workspace never has to fit in memory.
+
+- [#128](https://github.com/omnidotdev/signet-api/pull/128) [`000568d`](https://github.com/omnidotdev/signet-api/commit/000568d518c388b8de2b4a068561fdcb31380a3c) Thanks [@coopbri](https://github.com/coopbri)! - Include documents other people sent to a person's verified address, with their own part in each, in their "Download your data" archive
+
+- [#116](https://github.com/omnidotdev/signet-api/pull/116) [`198fd05`](https://github.com/omnidotdev/signet-api/commit/198fd057d3ee32201288582e802f3b5191236e26) Thanks [@coopbri](https://github.com/coopbri)! - Deleting a workspace now deletes its Signet documents, with their signers, fields, audit trails, and stored PDFs, and the API keys scoped to it. Signers still holding a live link are told the request was canceled. Templates and saved signatures belong to a person's account and stay
+
+### Patch Changes
+
+- [#126](https://github.com/omnidotdev/signet-api/pull/126) [`c1e57aa`](https://github.com/omnidotdev/signet-api/commit/c1e57aaccf2de6adb179d667bec9e09ed786ca81) Thanks [@coopbri](https://github.com/coopbri)! - When a signature request is canceled, expires, or a signer is removed, the notice now lets the signer reply to the email to reach the sender, instead of only saying to contact them.
+
+- [#114](https://github.com/omnidotdev/signet-api/pull/114) [`8b0ce5b`](https://github.com/omnidotdev/signet-api/commit/8b0ce5bd5c7c97d0ab8182da56f8281fcbf3fc89) Thanks [@coopbri](https://github.com/coopbri)! - Stop writing email addresses to the logs. Email sends now log only the recipient count and message id, by moving to `@omnidotdev/providers` v0.2.0.
+
 ## 0.9.1
 
 ### Patch Changes
