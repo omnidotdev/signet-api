@@ -23,11 +23,11 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1071.0",
-    "@omnidotdev/providers": "github:omnidotdev/providers#v0.2.0",
+    "@omnidotdev/providers": "github:omnidotdev/providers#v0.25.3",
     "@pdf-lib/fontkit": "1.1.1",
-    "@signpdf/placeholder-pdf-lib": "4.0.0",
-    "@signpdf/signer-p12": "4.0.0",
-    "@signpdf/signpdf": "4.0.0",
+    "@signpdf/placeholder-pdf-lib": "4.1.0",
+    "@signpdf/signer-p12": "4.1.0",
+    "@signpdf/signpdf": "4.1.0",
     "drizzle-orm": "0.45.4",
     "elysia": "1.4.32",
     "jose": "^6.2.17",
@@ -37,7 +37,7 @@
     "pg": "8.23.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.7",
+    "@biomejs/biome": "2.6.10",
     "@changesets/changelog-github": "^1.0.1",
     "@changesets/cli": "^3.0.3",
     "@electric-sql/pglite": "0.5.16",
