@@ -19,27 +19,8 @@ permissions:
 
 jobs:
   release:
-    name: Handle release 🦋
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
-        with:
-          # pin Bun so the toolchain does not drift with floating latest
-          bun-version-file: package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "26"
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Create release PR or tag package
-        # action@v2 targets Changesets CLI v3 (pinned in this repo) and renames
-        # the v1 inputs: publish -> publish-script, title -> pr-title,
-        # commit -> commit-message. Keep the action and CLI majors in lockstep
-        uses: changesets/action@v2.1.2
-        with:
-          publish-script: bun run release
-          pr-title: "feature(release): version packages"
-          commit-message: "ci(changesets): version packages"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    uses: omnidotdev/.github/.github/workflows/release.yml@master
+    secrets: inherit
+    with:
+      node-version: "26"
+      publish-script: bun run release
