@@ -13,6 +13,9 @@ import {
   revokeApiKey,
 } from "./apiKeys.ts";
 
+// membership at use is covered in apiKeyMembership.test.ts
+const member = async () => true;
+
 const owner = {
   sub: "owner-1",
   email: "owner@example.com",
@@ -42,7 +45,7 @@ describe("managed API keys", () => {
   test("a key resolves to its owner's identity and workspace", async () => {
     const created = await createApiKey(db, owner, "Server");
     if (!created.ok) throw new Error(created.error);
-    const session = await resolveApiKey(db, created.key.secret);
+    const session = await resolveApiKey(db, created.key.secret, member);
     expect(session?.sub).toBe("owner-1");
     expect(session?.email).toBe("owner@example.com");
     expect(session?.organizationId).toBe("org-1");
@@ -52,10 +55,10 @@ describe("managed API keys", () => {
 
   test("an unknown or malformed key resolves to nothing", async () => {
     expect(
-      await resolveApiKey(db, `${API_KEY_PREFIX}not-a-real-key`),
+      await resolveApiKey(db, `${API_KEY_PREFIX}not-a-real-key`, member),
     ).toBeNull();
-    expect(await resolveApiKey(db, "")).toBeNull();
-    expect(await resolveApiKey(db, "Bearer something")).toBeNull();
+    expect(await resolveApiKey(db, "", member)).toBeNull();
+    expect(await resolveApiKey(db, "Bearer something", member)).toBeNull();
   });
 
   test("listing shows the owner's active keys without secrets", async () => {
@@ -72,7 +75,7 @@ describe("managed API keys", () => {
   test("using a key records when it was last used", async () => {
     const created = await createApiKey(db, owner, "Used");
     if (!created.ok) throw new Error(created.error);
-    await resolveApiKey(db, created.key.secret);
+    await resolveApiKey(db, created.key.secret, member);
     const [listed] = await listApiKeys(db, "owner-1");
     expect(listed?.lastUsedAt).toBeString();
   });
@@ -81,10 +84,10 @@ describe("managed API keys", () => {
     const created = await createApiKey(db, owner, "Temp");
     if (!created.ok) throw new Error(created.error);
     expect(await revokeApiKey(db, "someone-else", created.key.id)).toBe(false);
-    expect(await resolveApiKey(db, created.key.secret)).not.toBeNull();
+    expect(await resolveApiKey(db, created.key.secret, member)).not.toBeNull();
 
     expect(await revokeApiKey(db, "owner-1", created.key.id)).toBe(true);
-    expect(await resolveApiKey(db, created.key.secret)).toBeNull();
+    expect(await resolveApiKey(db, created.key.secret, member)).toBeNull();
     expect(await listApiKeys(db, "owner-1")).toEqual([]);
   });
 

@@ -42,7 +42,11 @@ curl https://api.signet.omni.dev/api/documents \
 
 A key acts as the account that created it, in the workspace that was active
 then, and works on the same routes as the signed-in app (create and send
-documents, templates, status, downloads). Each key is limited to 120 requests a
+documents, templates, status, downloads). It works only while that account is
+still a member of the workspace: membership is checked on every request, and
+the key is revoked when the account leaves the workspace or is deleted (a key
+whose account has left gets `401 invalid_api_key`; if membership cannot be
+checked, the request gets a retryable `503`). Each key is limited to 120 requests a
 minute (`429` with `Retry-After` beyond that). Keys are managed only from a
 signed-in session, never with a key, and can be revoked at any time; a revoked
 key stops working immediately (a request with an unknown or revoked key gets
@@ -134,7 +138,9 @@ Deleting a workspace deletes its documents the same way, with their signers,
 fields, audit trails, and stored PDFs, and the API keys scoped to it (Gatekeeper
 `organization.deleted`, delivered by Vortex to `POST /webhooks/idp` and signed
 with `IDP_WEBHOOK_SECRET`). Templates and saved signatures belong to a person's
-account, not a workspace, and stay.
+account, not a workspace, and stay. The same route revokes a person's API keys
+for a workspace they are removed from (`member.removed`) and all of their keys
+when their account is deleted (`user.deleted`).
 
 A person's "Download your data" archive (built by Gatekeeper) includes Signet's
 part from `GET /account-export/:userId?personalWorkspaceId=<id>`, called with

@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Elysia, t } from "elysia";
+import { revokeMemberApiKeys, revokeUserApiKeys } from "../auth/apiKeys.ts";
 import type { Db } from "../db/client.ts";
 import type { WorkspaceDeletionResult } from "../documents/workspaceDeletion.ts";
 import { deleteWorkspaceData } from "../documents/workspaceDeletion.ts";
@@ -39,14 +40,19 @@ export interface IdpWebhookRoutesDeps {
  * `POST /webhooks/idp`: Gatekeeper identity events, delivered by Vortex as
  * HMAC-signed webhooks (`x-idp-signature`, hex HMAC-SHA256 of the raw body).
  *
- * Handles `organization.deleted`: the deleted workspace's documents and API
- * keys are deleted (see documents/workspaceDeletion), and signers still holding
- * a live link are told their request was canceled. Other events are acked
- * without effect.
+ * - `organization.deleted`: the deleted workspace's documents and API keys
+ *   are deleted (see documents/workspaceDeletion), and signers still holding a
+ *   live link are told their request was canceled
+ * - `member.removed`: the API keys the member issued for that workspace are
+ *   revoked (their documents stay with the workspace)
+ * - `user.deleted`: every API key the account issued is revoked
+ *
+ * Other events are acked without effect. A key is also refused at use once
+ * its owner has left its workspace, so a missed event never keeps it working.
  *
  * No secret is a 503, a missing or bad signature a 401, an unreadable body or
- * a missing organization id a 400, and a failed deletion a 500 so Vortex
- * retries it (the deletion is idempotent)
+ * a missing organization or user id a 400, and a failed write a 500 so Vortex
+ * retries it (every handler is idempotent)
  */
 export const createIdpWebhookRoutes = ({
   getDb,
@@ -75,12 +81,64 @@ export const createIdpWebhookRoutes = ({
         return { error: "Invalid signature" };
       }
 
-      let event: { eventType?: unknown; organizationId?: unknown };
+      let event: {
+        eventType?: unknown;
+        organizationId?: unknown;
+        userId?: unknown;
+      };
       try {
         event = JSON.parse(rawBody);
       } catch {
         set.status = 400;
         return { error: "Invalid JSON" };
+      }
+
+      const isId = (value: unknown): value is string =>
+        typeof value === "string" && value.length > 0;
+
+      if (event.eventType === "member.removed") {
+        const { organizationId, userId } = event;
+        if (!isId(organizationId) || !isId(userId)) {
+          set.status = 400;
+          return { error: "Missing organizationId or userId" };
+        }
+        try {
+          const revoked = await revokeMemberApiKeys(
+            getDb(),
+            organizationId,
+            userId,
+          );
+          console.info(
+            `[signet] member.removed for ${userId} in ${organizationId}: revoked ${revoked} API keys`,
+          );
+        } catch (err) {
+          console.error(
+            `[signet] member.removed for ${userId} in ${organizationId} failed`,
+            err,
+          );
+          set.status = 500;
+          return { error: "Internal Server Error" };
+        }
+        return { received: true };
+      }
+
+      if (event.eventType === "user.deleted") {
+        const { userId } = event;
+        if (!isId(userId)) {
+          set.status = 400;
+          return { error: "Missing userId" };
+        }
+        try {
+          const revoked = await revokeUserApiKeys(getDb(), userId);
+          console.info(
+            `[signet] user.deleted for ${userId}: revoked ${revoked} API keys`,
+          );
+        } catch (err) {
+          console.error(`[signet] user.deleted for ${userId} failed`, err);
+          set.status = 500;
+          return { error: "Internal Server Error" };
+        }
+        return { received: true };
       }
 
       if (event.eventType !== "organization.deleted") {
@@ -91,7 +149,7 @@ export const createIdpWebhookRoutes = ({
       }
 
       const { organizationId } = event;
-      if (typeof organizationId !== "string" || !organizationId) {
+      if (!isId(organizationId)) {
         set.status = 400;
         return { error: "Missing organizationId" };
       }

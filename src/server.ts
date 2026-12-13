@@ -10,6 +10,10 @@ import {
 } from "./lib/auth/apiKeys.ts";
 import { loadAuthConfig } from "./lib/auth/config.ts";
 import {
+  MembershipUnavailableError,
+  membershipCheckFromEnv,
+} from "./lib/auth/membership.ts";
+import {
   buildAuthorizeUrl,
   completeLogin,
   createPkce,
@@ -194,6 +198,20 @@ if (hasDb && !IDP_WEBHOOK_SECRET) {
   console.warn(
     "IDP_WEBHOOK_SECRET not set, deleting a workspace's documents on workspace deletion disabled",
   );
+}
+// a managed API key works only while its owner still belongs to the key's
+// workspace, asked of Warden on every use
+const isWorkspaceMember = membershipCheckFromEnv();
+if (hasDb && !process.env.AUTHZ_API_URL) {
+  if (process.env.NODE_ENV === "production") {
+    console.error(
+      "AUTHZ_API_URL not set, API keys issued for a workspace are refused (membership cannot be checked)",
+    );
+  } else {
+    console.warn(
+      "AUTHZ_API_URL not set, API key workspace membership is assumed (development only)",
+    );
+  }
 }
 if (!authEnabled) {
   console.warn(
@@ -445,7 +463,16 @@ const app = new Elysia()
     const authorization = headers.authorization;
     if (authorization?.toLowerCase().startsWith("bearer ")) {
       const key = authorization.slice("bearer ".length).trim();
-      return { session: hasDb ? await resolveApiKey(getDb(), key) : null };
+      if (!hasDb) return { session: null };
+      try {
+        return {
+          session: await resolveApiKey(getDb(), key, isWorkspaceMember),
+        };
+      } catch (err) {
+        if (!(err instanceof MembershipUnavailableError)) throw err;
+        console.error("[signet] API key membership check unavailable", err);
+        return { session: null, membershipUnavailable: true };
+      }
     }
     const ownerId = headers["x-signet-owner-id"];
     if (
@@ -472,9 +499,17 @@ const app = new Elysia()
           : null,
     };
   })
-  .onBeforeHandle(({ session, headers, set }) => {
-    // a presented key that is unknown or revoked is refused outright, never
-    // treated as an anonymous request that could still send
+  .onBeforeHandle(({ session, headers, set, membershipUnavailable }) => {
+    // a key whose owner's membership cannot be confirmed is refused, but as a
+    // retryable outage rather than an invalid key
+    if (membershipUnavailable) {
+      set.status = 503;
+      set.headers["retry-after"] = "30";
+      return { ok: false, error: "temporarily_unavailable" };
+    }
+    // a presented key that is unknown, revoked, or whose owner has left its
+    // workspace is refused outright, never treated as an anonymous request
+    // that could still send
     if (
       !session &&
       headers.authorization?.toLowerCase().startsWith("bearer ")

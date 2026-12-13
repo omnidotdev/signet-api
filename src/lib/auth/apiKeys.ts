@@ -4,14 +4,17 @@
  * servers). A key is `sgk_` plus 32 random bytes; only its SHA-256 hash is
  * stored, so a database leak does not leak usable keys, and the full secret is
  * returned exactly once at creation. A key acts as its owner in the workspace
- * that was active when it was issued, until revoked.
+ * that was active when it was issued, until revoked, and only while the owner
+ * still belongs to that workspace: membership is checked on every use, and the
+ * owner's keys are revoked when they leave the workspace or delete their account
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import type { SQL } from "drizzle-orm";
 import { and, desc, eq, isNull, lt, or } from "drizzle-orm";
-
 import type { Db } from "../db/client.ts";
 import { apiKey } from "../db/schema.ts";
+import type { MembershipCheck } from "./membership.ts";
 import type { Session } from "./session.ts";
 
 export const API_KEY_PREFIX = "sgk_";
@@ -124,13 +127,47 @@ export const revokeApiKey = async (
   return revoked.length > 0;
 };
 
+/** Revoke every active key matching a filter; returns how many were revoked */
+const revokeWhere = async (db: Db, ...conditions: SQL[]): Promise<number> => {
+  const revoked = await db
+    .update(apiKey)
+    .set({ revokedAt: new Date() })
+    .where(and(...conditions, isNull(apiKey.revokedAt)))
+    .returning({ id: apiKey.id });
+  return revoked.length;
+};
+
 /**
- * Authenticate a presented key: the session of its owner when the key exists
- * and is not revoked, else null. Records last use, at most once a minute.
+ * Revoke the keys an owner issued for a workspace they were removed from.
+ * Their keys for other workspaces, and teammates' keys, keep working
+ */
+export const revokeMemberApiKeys = (
+  db: Db,
+  organizationId: string,
+  ownerId: string,
+): Promise<number> =>
+  revokeWhere(
+    db,
+    eq(apiKey.organizationId, organizationId),
+    eq(apiKey.ownerId, ownerId),
+  );
+
+/** Revoke every key a deleted account issued, in any workspace */
+export const revokeUserApiKeys = (db: Db, ownerId: string): Promise<number> =>
+  revokeWhere(db, eq(apiKey.ownerId, ownerId));
+
+/**
+ * Authenticate a presented key: the session of its owner when the key exists,
+ * is not revoked, and its owner is still a member of the key's workspace, else
+ * null. A key with no workspace acts only on its owner's own documents, so it
+ * needs no membership. A membership check that cannot be answered throws
+ * `MembershipUnavailableError` (fail closed). Records last use of an accepted
+ * key, at most once a minute
  */
 export const resolveApiKey = async (
   db: Db,
   secret: string,
+  isMember: MembershipCheck,
 ): Promise<Session | null> => {
   if (!secret.startsWith(API_KEY_PREFIX)) return null;
   const [row] = await db
@@ -138,6 +175,13 @@ export const resolveApiKey = async (
     .from(apiKey)
     .where(and(eq(apiKey.keyHash, hashKey(secret)), isNull(apiKey.revokedAt)));
   if (!row) return null;
+
+  if (
+    row.organizationId &&
+    !(await isMember(row.ownerId, row.organizationId))
+  ) {
+    return null;
+  }
 
   const now = new Date();
   await db
