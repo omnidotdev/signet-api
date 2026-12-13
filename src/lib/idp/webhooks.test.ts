@@ -237,10 +237,82 @@ describe("POST /webhooks/idp organization.deleted", () => {
   test("acks other identity events without effect", async () => {
     const id = await seed(ORG, "user-a");
     const res = await post({
-      eventType: "member.removed",
+      eventType: "member.added",
       organizationId: ORG,
+      userId: "user-a",
     });
     expect(res.status).toBe(200);
     expect((await rowsFor(id)).documents).toBe(1);
+    expect(await liveKeys()).toHaveLength(1);
+  });
+});
+
+/** Owner and workspace of every key that still authenticates */
+const liveKeys = async () =>
+  (await db.select().from(apiKey))
+    .filter((row) => row.revokedAt === null)
+    .map((row) => `${row.ownerId}@${row.organizationId ?? "personal"}`)
+    .sort();
+
+describe("POST /webhooks/idp member.removed", () => {
+  test("revokes the removed member's API keys for that workspace only", async () => {
+    const id = await seed(ORG, "user-a");
+    await seed(OTHER_ORG, "user-a");
+    await seed(ORG, "user-b");
+
+    const res = await post({
+      eventType: "member.removed",
+      organizationId: ORG,
+      userId: "user-a",
+      timestamp: new Date().toISOString(),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await liveKeys()).toEqual([`user-a@${OTHER_ORG}`, `user-b@${ORG}`]);
+    // The workspace's documents stay with the workspace
+    expect((await rowsFor(id)).documents).toBe(1);
+  });
+
+  test("rejects an event without a member (400) and revokes nothing", async () => {
+    await seed(ORG, "user-a");
+    expect(
+      (await post({ eventType: "member.removed", organizationId: ORG })).status,
+    ).toBe(400);
+    expect(
+      (await post({ eventType: "member.removed", userId: "user-a" })).status,
+    ).toBe(400);
+    expect(await liveKeys()).toHaveLength(1);
+  });
+
+  test("refuses a forged removal (401)", async () => {
+    await seed(ORG, "user-a");
+    const res = await post(
+      { eventType: "member.removed", organizationId: ORG, userId: "user-a" },
+      { signature: "deadbeef" },
+    );
+    expect(res.status).toBe(401);
+    expect(await liveKeys()).toHaveLength(1);
+  });
+});
+
+describe("POST /webhooks/idp user.deleted", () => {
+  test("revokes every API key the deleted account created", async () => {
+    await seed(ORG, "user-a");
+    await seed(OTHER_ORG, "user-a");
+    await seed(undefined, "user-a");
+    await seed(ORG, "user-b");
+
+    const res = await post({
+      eventType: "user.deleted",
+      userId: "user-a",
+      timestamp: new Date().toISOString(),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await liveKeys()).toEqual([`user-b@${ORG}`]);
+  });
+
+  test("rejects an event without an account id (400)", async () => {
+    expect((await post({ eventType: "user.deleted" })).status).toBe(400);
   });
 });
