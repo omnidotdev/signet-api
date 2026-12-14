@@ -7,6 +7,7 @@ import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import type { Document, Template, TemplateField } from "../db/schema.ts";
 import { document, field, signer, template } from "../db/schema.ts";
+import { logSafeError } from "../logging/logSafeError.ts";
 import { loadPdf } from "../storage/pdfStore.ts";
 import type {
   DraftRequest,
@@ -300,7 +301,7 @@ export const bulkSendFromTemplate = async (
       if (!result) throw new Error("send failed");
       sent.push({ index, documentId: draft.id, ...result });
     } catch (err) {
-      console.error("[signet] bulk send row failed", index, err);
+      console.error("[signet] bulk send row failed", index, logSafeError(err));
       failed.push(index);
     }
   }

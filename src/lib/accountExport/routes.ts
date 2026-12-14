@@ -1,5 +1,6 @@
 import { Elysia } from "elysia";
 import type { Db } from "../db/client.ts";
+import { logSafeError } from "../logging/logSafeError.ts";
 import { jsonStream } from "./jsonStream.ts";
 import { checkExportAuth, isEntityUuid } from "./serviceAuth.ts";
 import { buildSignetExport } from "./signetExport.ts";
@@ -91,7 +92,7 @@ export const createAccountExportRoutes = ({
           verifiedEmail: parseEmail(request.headers.get("x-account-email")),
         });
       } catch (error) {
-        console.error("[signet] account export failed:", error);
+        console.error("[signet] account export failed:", logSafeError(error));
         set.status = 500;
         return { error: "Signet data is unavailable, try again later" };
       }
@@ -100,7 +101,7 @@ export const createAccountExportRoutes = ({
         jsonStream(document, (error) =>
           console.error(
             "[signet] account export failed while streaming:",
-            error,
+            logSafeError(error),
           ),
         ),
         {

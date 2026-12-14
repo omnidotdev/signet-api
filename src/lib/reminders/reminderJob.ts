@@ -8,6 +8,7 @@ import { and, eq, ne } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { document, signer } from "../db/schema.ts";
 import type { SignatureRequestEmail } from "../email/signatureRequestEmail.ts";
+import { logSafeError } from "../logging/logSafeError.ts";
 
 export interface DueReminder {
   signerId: string;
@@ -103,7 +104,7 @@ export const runReminders = async (
         .set({ lastReminderAt: new Date() })
         .where(eq(signer.id, reminder.signerId));
     } catch (err) {
-      console.warn("[signet] reminder failed", err);
+      console.warn("[signet] reminder failed", logSafeError(err));
     }
   }
   return due.length;

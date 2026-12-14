@@ -102,6 +102,7 @@ import {
 import { contentDisposition, pdfFileName } from "./lib/http/downloadName.ts";
 import { parseSignersField } from "./lib/http/signersField.ts";
 import { createIdpWebhookRoutes } from "./lib/idp/webhooks.ts";
+import { logSafeError, logSafeStack } from "./lib/logging/logSafeError.ts";
 import { runReminders } from "./lib/reminders/reminderJob.ts";
 import {
   getUserSignature,
@@ -341,7 +342,10 @@ const completionFiles = async (
     );
     return { signedPdf, certificatePdf };
   } catch (err) {
-    console.warn("[signet] could not read the finished files to attach", err);
+    console.warn(
+      "[signet] could not read the finished files to attach",
+      logSafeError(err),
+    );
     return null;
   }
 };
@@ -439,11 +443,14 @@ const app = new Elysia()
   // not-found, and deliberate statuses keep their own responses
   .onError(({ code, error, request, set }) => {
     if (code !== "UNKNOWN" && code !== "INTERNAL_SERVER_ERROR") return;
+    // A failed query's error carries its parameters (signing tokens, signer
+    // details, field values), so only its safe summary and stack are logged
     console.error(
       "[signet] unhandled error",
       request.method,
       new URL(request.url).pathname,
-      error,
+      logSafeError(error),
+      logSafeStack(error),
     );
     set.status = 500;
     return { ok: false, error: "internal_error" };
@@ -683,12 +690,14 @@ if (hasDb) {
   // expire first, so nobody is reminded about a request that just expired
   const sweep = async () => {
     await runExpiry(new Date()).catch((err) =>
-      console.warn("[signet] expiry sweep failed", err),
+      console.warn("[signet] expiry sweep failed", logSafeError(err)),
     );
     if (reminderHours > 0) {
       await runReminders(db, appBaseUrl, intervalMs, (email, documentId) =>
         sendSigningLink(documentId, email),
-      ).catch((err) => console.warn("[signet] reminder sweep failed", err));
+      ).catch((err) =>
+        console.warn("[signet] reminder sweep failed", logSafeError(err)),
+      );
     }
   };
   setInterval(sweep, 60 * 60 * 1000).unref();
