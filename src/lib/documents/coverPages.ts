@@ -4,10 +4,10 @@
  * both, for example a partner agreement followed by a W-9.
  *
  * The text is a small markdown subset: `#`, `##`, `###` headings, paragraphs,
- * `-`/`*` bullets, `1.` numbered items, and inline emphasis, links, and code
- * (shown as plain text). The last page ends with a signature line and a date
- * line for the first signer, returned as fields, and optionally a second pair
- * for a party who countersigns
+ * `-`/`*` bullets, `1.` numbered items, and inline `**bold**`, `*italic*`,
+ * links (shown as "label (url)"), and code (shown without its backticks). The
+ * last page ends with a signature line and a date line for the first signer,
+ * returned as fields, and optionally a second pair for a party who countersigns
  */
 
 import type { PDFFont, PDFPage } from "pdf-lib";
@@ -40,29 +40,191 @@ export interface SignatureBlock {
 
 const DEFAULT_BLOCKS: SignatureBlock[] = [{ label: "Signature", role: 0 }];
 
+/** The face a piece of text is drawn in */
+export type RunStyle = "regular" | "bold" | "italic" | "boldItalic";
+
+/** A piece of text drawn in one face */
+export interface Run {
+  text: string;
+  style: RunStyle;
+}
+
+/** The fonts each style draws with */
+export type CoverFonts = Record<RunStyle, PDFFont>;
+
 type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
-  | { kind: "paragraph"; text: string }
-  | { kind: "item"; marker: string; text: string };
+  | { kind: "paragraph"; text: string; runs: Run[] }
+  | { kind: "item"; marker: string; text: string; runs: Run[] };
+
+const styleOf = (bold: boolean, italic: boolean): RunStyle =>
+  bold ? (italic ? "boldItalic" : "bold") : italic ? "italic" : "regular";
+
+const isSpace = (ch: string | undefined) => ch === undefined || /\s/.test(ch);
+const isWordChar = (ch: string | undefined) =>
+  ch !== undefined && /[\p{L}\p{N}]/u.test(ch);
+
+/** The length of the run of `ch` starting at `at` */
+const runLength = (src: string, at: number, ch: string) => {
+  let end = at;
+  while (src[end] === ch) end += 1;
+  return end - at;
+};
+
+/**
+ * Where an emphasis delimiter of `n` copies of `ch` opened at `from` closes,
+ * or -1. A closer has the same length, follows a non-space, and an underscore
+ * closer is not followed by a letter (so snake_case stays text)
+ */
+const findCloser = (src: string, from: number, ch: string, n: number) => {
+  let at = from;
+  while (at < src.length) {
+    if (src[at] === "\\") {
+      at += 2;
+      continue;
+    }
+    if (src[at] === "`") {
+      const close = src.indexOf("`", at + 1);
+      if (close !== -1) {
+        at = close + 1;
+        continue;
+      }
+    }
+    if (src[at] !== ch) {
+      at += 1;
+      continue;
+    }
+    const m = runLength(src, at, ch);
+    if (
+      m === n &&
+      !isSpace(src[at - 1]) &&
+      (ch !== "_" || !isWordChar(src[at + m]))
+    )
+      return at;
+    at += m;
+  }
+  return -1;
+};
+
+/** Add text to the runs, joining it to the last run when the face matches */
+const pushRun = (runs: Run[], text: string, style: RunStyle) => {
+  if (!text) return;
+  const last = runs.at(-1);
+  if (last?.style === style) last.text += text;
+  else runs.push({ text, style });
+};
+
+/** ASCII punctuation, which a backslash makes literal */
+const ESCAPABLE = /[!-/:-@[-`{-~]/;
+
+const LINK = /^\[([^\]]+)\]\(([^)\s]+)\)/;
+
+/**
+ * Inline markdown to styled runs: `**bold**`/`__bold__`, `*italic*`/`_italic_`,
+ * `***both***`, links as "label (url)", code without its backticks, and `\`
+ * escapes. A delimiter that never closes, or a longer run such as a `____`
+ * blank, stays as text
+ */
+const parseRuns = (
+  src: string,
+  bold = false,
+  italic = false,
+  runs: Run[] = [],
+): Run[] => {
+  const style = styleOf(bold, italic);
+  let text = "";
+  const flushText = () => {
+    pushRun(runs, text, style);
+    text = "";
+  };
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i] as string;
+    if (
+      ch === "\\" &&
+      i + 1 < src.length &&
+      ESCAPABLE.test(src[i + 1] as string)
+    ) {
+      text += src[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      const close = src.indexOf("`", i + 1);
+      if (close > i + 1) {
+        text += src.slice(i + 1, close);
+        i = close + 1;
+        continue;
+      }
+    }
+    if (ch === "[") {
+      const link = LINK.exec(src.slice(i));
+      if (link) {
+        const [whole, label = "", url = ""] = link;
+        flushText();
+        parseRuns(label, bold, italic, runs);
+        if (label.trim() !== url) pushRun(runs, ` (${url})`, style);
+        i += whole.length;
+        continue;
+      }
+    }
+    if (ch === "*" || ch === "_") {
+      const n = runLength(src, i, ch);
+      const opens =
+        n <= 3 &&
+        !isSpace(src[i + n]) &&
+        (ch !== "_" || !isWordChar(src[i - 1]));
+      const close = opens ? findCloser(src, i + n, ch, n) : -1;
+      if (close > i + n) {
+        flushText();
+        parseRuns(
+          src.slice(i + n, close),
+          bold || n >= 2,
+          italic || n !== 2,
+          runs,
+        );
+        i = close + n;
+        continue;
+      }
+      text += src.slice(i, i + n);
+      i += n;
+      continue;
+    }
+    text += ch;
+    i += 1;
+  }
+  flushText();
+  return runs;
+};
+
+/** Inline markdown to styled runs, with whitespace collapsed */
+export const inlineRuns = (raw: string): Run[] => {
+  const runs = parseRuns(raw.replace(/\s+/g, " ").trim());
+  const first = runs[0];
+  const last = runs.at(-1);
+  if (first) first.text = first.text.trimStart();
+  if (last) last.text = last.text.trimEnd();
+  return runs.filter((run) => run.text);
+};
 
 /** Inline markdown to plain text: emphasis, code, and links lose their marks */
 const plainInline = (raw: string): string =>
-  raw
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "$1 ($2)")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/(\*\*|__)(.+?)\1/g, "$2")
-    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=[^\w*]|$)/g, "$1$2")
-    .replace(/\s+/g, " ")
-    .trim();
+  inlineRuns(raw)
+    .map((run) => run.text)
+    .join("");
 
 /** Parse the markdown subset into blocks, joining wrapped lines */
 export const parseCoverText = (text: string): Block[] => {
   const blocks: Block[] = [];
   let paragraph: string[] = [];
+  // the markdown of the last list item, so a wrapped line joins it before
+  // its emphasis is read
+  let itemRaw = "";
   const flush = () => {
     if (paragraph.length > 0) {
-      const joined = plainInline(paragraph.join(" "));
-      if (joined) blocks.push({ kind: "paragraph", text: joined });
+      const runs = inlineRuns(paragraph.join(" "));
+      const joined = runs.map((run) => run.text).join("");
+      if (joined) blocks.push({ kind: "paragraph", text: joined, runs });
       paragraph = [];
     }
   };
@@ -87,10 +249,13 @@ export const parseCoverText = (text: string): Block[] => {
     const numbered = /^(\d+)[.)]\s+(.*)$/.exec(line);
     if (bullet || numbered) {
       flush();
+      const raw = (numbered ? numbered[2] : bullet?.[1]) ?? "";
+      itemRaw = raw;
       blocks.push({
         kind: "item",
         marker: numbered ? `${numbered[1]}.` : "•",
-        text: plainInline((numbered ? numbered[2] : bullet?.[1]) ?? ""),
+        text: plainInline(raw),
+        runs: inlineRuns(raw),
       });
       continue;
     }
@@ -101,7 +266,9 @@ export const parseCoverText = (text: string): Block[] => {
       last?.kind === "item" &&
       /^\s{2,}/.test(rawLine)
     ) {
-      last.text = plainInline(`${last.text} ${line}`);
+      itemRaw = `${itemRaw} ${line}`;
+      last.text = plainInline(itemRaw);
+      last.runs = inlineRuns(itemRaw);
       continue;
     }
     paragraph.push(line);
@@ -163,6 +330,100 @@ const wrap = (
   return lines;
 };
 
+/** Each run made drawable in its own face */
+const drawableRuns = (fonts: CoverFonts, runs: Run[]): Run[] =>
+  runs.map((run) => ({ ...run, text: drawable(fonts[run.style], run.text) }));
+
+/** The width of a line of runs, each measured in its own face */
+export const runsWidth = (fonts: CoverFonts, runs: Run[], size: number) =>
+  runs.reduce(
+    (sum, run) => sum + fonts[run.style].widthOfTextAtSize(run.text, size),
+    0,
+  );
+
+/** Break a word too wide for a line into pieces that fit, keeping faces */
+const breakWord = (
+  fonts: CoverFonts,
+  word: Run[],
+  size: number,
+  width: number,
+): Run[][] => {
+  const pieces: Run[][] = [];
+  let piece: Run[] = [];
+  for (const run of word) {
+    for (const ch of run.text) {
+      const candidate: Run[] = [];
+      for (const r of piece) pushRun(candidate, r.text, r.style);
+      pushRun(candidate, ch, run.style);
+      if (piece.length > 0 && runsWidth(fonts, candidate, size) > width) {
+        pieces.push(piece);
+        piece = [];
+        pushRun(piece, ch, run.style);
+      } else piece = candidate;
+    }
+  }
+  if (piece.length > 0) pieces.push(piece);
+  return pieces;
+};
+
+/**
+ * Greedy word wrap of styled runs to a width at a size, measuring each piece
+ * in its own face, so a bold word takes the room it is drawn in
+ */
+export const wrapRuns = (
+  fonts: CoverFonts,
+  runs: Run[],
+  size: number,
+  width: number,
+): Run[][] => {
+  // words are the text between spaces, which may change face mid-word (a
+  // bold name followed by a regular comma), and each keeps the space before it
+  const words: { space: Run | null; parts: Run[] }[] = [];
+  let parts: Run[] = [];
+  let space: Run | null = null;
+  const endWord = () => {
+    if (parts.length > 0) words.push({ space, parts });
+    parts = [];
+  };
+  for (const run of runs) {
+    run.text.split(/( )/).forEach((piece) => {
+      if (piece === " ") {
+        endWord();
+        space = { text: " ", style: run.style };
+      } else if (piece) pushRun(parts, piece, run.style);
+    });
+  }
+  endWord();
+
+  const lines: Run[][] = [];
+  let line: Run[] = [];
+  let lineWidth = 0;
+  for (const word of words) {
+    const wordWidth = runsWidth(fonts, word.parts, size);
+    const gap =
+      line.length > 0 && word.space ? runsWidth(fonts, [word.space], size) : 0;
+    if (line.length > 0 && lineWidth + gap + wordWidth <= width) {
+      if (word.space) pushRun(line, " ", word.space.style);
+      for (const part of word.parts) pushRun(line, part.text, part.style);
+      lineWidth += gap + wordWidth;
+      continue;
+    }
+    if (line.length > 0) lines.push(line);
+    line = [];
+    lineWidth = 0;
+    const pieces =
+      wordWidth > width
+        ? breakWord(fonts, word.parts, size, width)
+        : [word.parts];
+    const lastPiece = pieces.pop() ?? [];
+    lines.push(...pieces);
+    for (const part of lastPiece) pushRun(line, part.text, part.style);
+    lineWidth = runsWidth(fonts, line, size);
+  }
+  if (line.length > 0) lines.push(line);
+  return lines;
+};
+
 export interface CoverPages {
   /** the rendered cover pages */
   pdf: Uint8Array;
@@ -183,6 +444,12 @@ export const renderCoverPages = async (
   const doc = await PDFDocument.create();
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const fonts: CoverFonts = {
+    regular,
+    bold,
+    italic: await doc.embedFont(StandardFonts.HelveticaOblique),
+    boldItalic: await doc.embedFont(StandardFonts.HelveticaBoldOblique),
+  };
 
   let page: PDFPage = doc.addPage([PAGE_W, PAGE_H]);
   let y = PAGE_H - MARGIN;
@@ -202,6 +469,20 @@ export const renderCoverPages = async (
       if (y - lh < MARGIN) newPage();
       y -= lh;
       page.drawText(line, { x, y, size, font, color });
+    }
+  };
+
+  const writeRunLines = (lines: Run[][], size: number, x: number) => {
+    const lh = size * LINE_GAP;
+    for (const line of lines) {
+      if (y - lh < MARGIN) newPage();
+      y -= lh;
+      let at = x;
+      for (const run of line) {
+        const font = fonts[run.style];
+        page.drawText(run.text, { x: at, y, size, font, color: INK });
+        at += font.widthOfTextAtSize(run.text, size);
+      }
     }
   };
 
@@ -226,9 +507,9 @@ export const renderCoverPages = async (
     }
     if (block.kind === "item") {
       const indent = 16;
-      const lines = wrap(
-        regular,
-        drawable(regular, block.text),
+      const lines = wrapRuns(
+        fonts,
+        drawableRuns(fonts, block.runs),
         BODY_SIZE,
         CONTENT_W - indent,
       );
@@ -241,13 +522,12 @@ export const renderCoverPages = async (
         font: regular,
         color: INK,
       });
-      writeLines(lines, regular, BODY_SIZE, MARGIN + indent);
+      writeRunLines(lines, BODY_SIZE, MARGIN + indent);
       y -= 3;
       continue;
     }
-    writeLines(
-      wrap(regular, drawable(regular, block.text), BODY_SIZE, CONTENT_W),
-      regular,
+    writeRunLines(
+      wrapRuns(fonts, drawableRuns(fonts, block.runs), BODY_SIZE, CONTENT_W),
       BODY_SIZE,
       MARGIN,
     );
