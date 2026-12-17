@@ -24,6 +24,13 @@ const sameEmail = (a: string | null, b: string | null) =>
 export const signNotices = (
   result: SignResult,
   appBaseUrl: string,
+  options?: {
+    /**
+     * the document holds a sensitive value: completion emails link to it and
+     * never attach it
+     */
+    protected?: boolean;
+  },
 ): SignNotice[] => {
   if (!result.ok) return [];
   const notices: SignNotice[] = [];
@@ -79,6 +86,7 @@ export const signNotices = (
           recipientName: s.name,
           documentName,
           downloadUrl: `${appBaseUrl}/sign/${s.signToken}`,
+          protected: options?.protected === true,
         },
       });
     }
@@ -91,6 +99,7 @@ export const signNotices = (
           recipientName: "there",
           documentName,
           downloadUrl: `${appBaseUrl}/documents/${result.documentId}`,
+          protected: options?.protected === true,
         },
       });
     }

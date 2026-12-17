@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, lt, ne, or } from "drizzle-orm";
 import { PDFDocument } from "pdf-lib";
+import {
+  FieldCipherUnavailableError,
+  fieldCipher,
+} from "../crypto/fieldCipher.ts";
 import type { Db } from "../db/client.ts";
 import type { TemplateField } from "../db/schema.ts";
 import { document, field, signatureEvent, signer } from "../db/schema.ts";
@@ -16,6 +20,11 @@ import {
 import { formatDate } from "../fields/dateFormat.ts";
 import type { DetectedField } from "../fields/detect.ts";
 import { detectFields } from "../fields/detect.ts";
+import {
+  maskSensitive,
+  normalizeSensitive,
+  sensitiveFormatOrNull,
+} from "../fields/sensitive.ts";
 import { signatureFontOrNull } from "../fields/signatureFonts.ts";
 import type { StampField } from "../fields/stamp.ts";
 import { initialsOf, stampFields } from "../fields/stamp.ts";
@@ -105,6 +114,23 @@ export const appendProvenance = async (
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether a document holds a sensitive field. Such a document is never
+ * attached to an email, its sealed copy is downloaded only by an authorized
+ * party (each download recorded), and it needs the field key to be sent
+ */
+export const hasSensitiveFields = async (
+  db: Db,
+  documentId: string,
+): Promise<boolean> => {
+  const [row] = await db
+    .select({ id: field.id })
+    .from(field)
+    .where(and(eq(field.documentId, documentId), eq(field.sensitive, true)))
+    .limit(1);
+  return row !== undefined;
+};
 
 /** How long a request stays open by default, in days; 0 never expires */
 const DEFAULT_EXPIRY_DAYS = Number(process.env.SIGNET_EXPIRY_DAYS ?? 120);
@@ -517,10 +543,14 @@ export const sendOwnedDraft = async (
       signingMode: document.signingMode,
       name: document.name,
       ownerId: document.ownerId,
+      organizationId: document.organizationId,
     })
     .from(document)
     .where(and(eq(document.id, id), or(...access)));
   if (doc?.status !== "draft") return null;
+  // a sensitive value could not be sealed, so such a document is not sent
+  if (!fieldCipher().available && (await hasSensitiveFields(db, id)))
+    throw new FieldCipherUnavailableError();
 
   const now = new Date();
   await db
@@ -551,6 +581,7 @@ export const sendOwnedDraft = async (
     documentId: id,
     name: doc.name,
     ownerId: doc.ownerId,
+    organizationId: doc.organizationId,
     signerCount: rows.length,
     signingMode: doc.signingMode,
   });
@@ -601,12 +632,32 @@ type FieldRow = typeof field.$inferSelect;
 type SignerRow = typeof signer.$inferSelect;
 
 /**
+ * The plaintext of a sensitive field, opened with the field cipher. Only the
+ * sealing step and an audited reveal ever call this; null when nothing is
+ * sealed on the field
+ */
+export const openSensitiveValue = (f: {
+  id: string;
+  valueEncrypted: string | null;
+  valueKeyVersion: number | null;
+}): string | null => {
+  if (!f.valueEncrypted || f.valueKeyVersion === null) return null;
+  return fieldCipher().decrypt(
+    { ciphertext: f.valueEncrypted, keyVersion: f.valueKeyVersion },
+    f.id,
+  );
+};
+
+/**
  * What to draw for each field: its value, plus, on a signature or initials
- * field, its signer's drawn image or handwriting style
+ * field, its signer's drawn image or handwriting style. A sensitive field draws
+ * its real value only on the sealed copy (it is the form); every preview draws
+ * the mask
  */
 const toStampItems = (
   fields: FieldRow[],
   signers: SignerRow[],
+  mode: "sealed" | "preview" = "preview",
 ): StampField[] => {
   const bySigner = new Map(signers.map((s) => [s.id, s]));
   return fields.map((f) => {
@@ -619,7 +670,11 @@ const toStampItems = (
       y: f.y,
       width: f.width,
       height: f.height,
-      value: f.value,
+      value:
+        f.sensitive && mode === "sealed"
+          ? (openSensitiveValue(f) ?? f.value)
+          : f.value,
+      format: f.sensitive ? f.format : null,
       image: owner?.signatureImage ? fromBase64(owner.signatureImage) : null,
       options: parseFieldOptions(f.options),
       color: f.color,
@@ -789,14 +844,21 @@ export const getDocumentDetailForOwner = async (
       active:
         doc.signingMode !== "sequential" || s.orderIndex === firstUnsigned,
     })),
-    history: chain.map((e) => ({
-      type: e.type,
-      timestamp: e.timestamp,
-      signer:
-        typeof (e.data as { signer?: unknown }).signer === "string"
-          ? ((e.data as { signer: string }).signer ?? null)
-          : null,
-    })),
+    history: chain.map((e) => {
+      const data = e.data as { signer?: unknown; by?: unknown };
+      return {
+        type: e.type,
+        timestamp: e.timestamp,
+        // who acted: the signer, or the workspace member who revealed a
+        // sensitive value or downloaded the signed copy
+        signer:
+          typeof data.signer === "string"
+            ? data.signer
+            : typeof data.by === "string"
+              ? data.by
+              : null,
+      };
+    }),
     provenanceValid: verifyLedger(chain).valid,
     trustedTimestamp: trustedTimestampFrom(chain),
   };
@@ -1144,6 +1206,8 @@ export const reviseOwnedDocument = async (
       groupId: f.groupId,
       dateFormat: f.dateFormat,
       color: f.color,
+      sensitive: f.sensitive,
+      format: f.format,
     }));
 
   // the new file may have blanks the old version never had a field for (or
@@ -1191,7 +1255,12 @@ export const reviseOwnedDocument = async (
       type: "document.voided",
       data: { reason: "replaced by a new version", nextVersionId: draft.id },
     });
-    emitDocumentVoided({ documentId: doc.id, ownerId: doc.ownerId });
+    emitDocumentVoided({
+      documentId: doc.id,
+      ownerId: doc.ownerId,
+      organizationId: doc.organizationId,
+      reason: "revised",
+    });
   }
   return { ok: true, draft, voidedPrevious };
 };
@@ -1214,6 +1283,9 @@ export const deleteOwnedDocument = async (
   const [doc] = await db
     .select({
       id: document.id,
+      status: document.status,
+      ownerId: document.ownerId,
+      organizationId: document.organizationId,
       originalPdfKey: document.originalPdfKey,
       signedPdfKey: document.signedPdfKey,
     })
@@ -1229,6 +1301,14 @@ export const deleteOwnedDocument = async (
   for (const key of [doc.originalPdfKey, doc.signedPdfKey]) {
     if (key) await deletePdf(key).catch(() => {});
   }
+  // a request still out for signature ended without completing
+  if (doc.status === "sent")
+    emitDocumentVoided({
+      documentId: doc.id,
+      ownerId: doc.ownerId,
+      organizationId: doc.organizationId,
+      reason: "deleted",
+    });
   return true;
 };
 
@@ -1331,6 +1411,7 @@ export const createDraft = async (
         groupId: f.groupId ?? null,
         dateFormat: f.dateFormat ?? null,
         color: f.color ?? null,
+        ...sensitivityOf(f),
       })),
     );
   }
@@ -1377,6 +1458,35 @@ export interface EditorField {
   dateFormat?: string | null;
   /** ink for this field's stamped mark, as #rrggbb */
   color?: string | null;
+  /** a text field holding a sensitive value, sealed and shown masked */
+  sensitive?: boolean;
+  /** the format a sensitive value must match: ssn | ein */
+  format?: string | null;
+}
+
+/**
+ * Whether a field is sensitive and the format its value must match. Only a text
+ * field can be sensitive, and a format applies only to a sensitive field
+ */
+export const sensitivityOf = (f: {
+  type: string;
+  sensitive?: boolean | null;
+  format?: string | null;
+}): { sensitive: boolean; format: string | null } => {
+  const sensitive = f.type === "text" && f.sensitive === true;
+  return {
+    sensitive,
+    format: sensitive ? sensitiveFormatOrNull(f.format) : null,
+  };
+};
+
+/** Thrown when an anonymous draft (no account) asks for a sensitive field */
+export class SensitiveRequiresAccountError extends Error {
+  readonly code = "sensitive_requires_account";
+  constructor() {
+    super("sensitive fields need a signed-in sender");
+    this.name = "SensitiveRequiresAccountError";
+  }
 }
 
 /** Parse the stored options JSON (a dropdown/radio field's choices) */
@@ -1463,6 +1573,8 @@ export const getEditorData = async (
       groupId: f.groupId,
       dateFormat: f.dateFormat,
       color: f.color,
+      sensitive: f.sensitive,
+      format: f.format,
     })),
   };
 };
@@ -1475,10 +1587,14 @@ export const saveFields = async (
   fields: EditorField[],
 ): Promise<boolean> => {
   const [doc] = await db
-    .select({ status: document.status })
+    .select({ status: document.status, ownerId: document.ownerId })
     .from(document)
     .where(and(eq(document.id, id), eq(document.manageToken, manageToken)));
   if (doc?.status !== "draft") return false;
+  // a sensitive value is revealed only to a signed-in workspace, so a draft
+  // sent without an account (managed by a token alone) can never carry one
+  if (!doc.ownerId && fields.some((f) => sensitivityOf(f).sensitive))
+    throw new SensitiveRequiresAccountError();
 
   const signerRows = await db
     .select({ id: signer.id })
@@ -1505,6 +1621,7 @@ export const saveFields = async (
         groupId: f.groupId ?? null,
         dateFormat: f.dateFormat ?? null,
         color: f.color ?? null,
+        ...sensitivityOf(f),
       })),
     );
   }
@@ -1564,6 +1681,8 @@ export const getEditorDataForOwner = async (
       groupId: f.groupId,
       dateFormat: f.dateFormat,
       color: f.color,
+      sensitive: f.sensitive,
+      format: f.format,
     })),
   };
 };
@@ -1611,6 +1730,7 @@ export const saveFieldsForOwner = async (
         groupId: f.groupId ?? null,
         dateFormat: f.dateFormat ?? null,
         color: f.color ?? null,
+        ...sensitivityOf(f),
       })),
     );
   }
@@ -1641,10 +1761,14 @@ export const sendDraft = async (
       signingMode: document.signingMode,
       name: document.name,
       ownerId: document.ownerId,
+      organizationId: document.organizationId,
     })
     .from(document)
     .where(and(eq(document.id, id), eq(document.manageToken, manageToken)));
   if (doc?.status !== "draft") return null;
+  // a sensitive value could not be sealed, so such a document is not sent
+  if (!fieldCipher().available && (await hasSensitiveFields(db, id)))
+    throw new FieldCipherUnavailableError();
 
   const now = new Date();
   await db
@@ -1676,6 +1800,7 @@ export const sendDraft = async (
     documentId: id,
     name: doc.name,
     ownerId: doc.ownerId,
+    organizationId: doc.organizationId,
     signerCount: rows.length,
     signingMode: doc.signingMode,
   });
@@ -2157,6 +2282,10 @@ export interface SignerFillField {
   dateFormat?: string | null;
   /** ink for this field's stamped mark, as #rrggbb */
   color?: string | null;
+  /** a sensitive value (a tax ID): entered masked, sealed, never shown again */
+  sensitive?: boolean;
+  /** the format a sensitive value must match: ssn | ein */
+  format?: string | null;
 }
 
 export interface SignerFillData {
@@ -2180,6 +2309,11 @@ export interface SignerFillData {
   expiresAt: string | null;
   pdfBase64: string;
   fields: SignerFillField[];
+  /**
+   * whether the document holds a sensitive field: its signed copy is never
+   * emailed and downloads need a fresh one-time code
+   */
+  sensitive: boolean;
 }
 
 /**
@@ -2532,6 +2666,8 @@ export const getSignerFillData = async (
       groupId: field.groupId,
       dateFormat: field.dateFormat,
       color: field.color,
+      sensitive: field.sensitive,
+      format: field.format,
     })
     .from(field)
     .where(eq(field.signerId, row.signerId));
@@ -2569,6 +2705,7 @@ export const getSignerFillData = async (
     expiresAt: row.expiresAt?.toISOString() ?? null,
     pdfBase64,
     fields,
+    sensitive: await hasSensitiveFields(db, row.documentId),
   };
 };
 
@@ -2590,6 +2727,8 @@ export interface SignResult {
     ownerEmail: string | null;
     signers: { name: string; email: string | null; signToken: string }[];
   };
+  /** the fields whose value does not match their format (invalid_format) */
+  fields?: string[];
   /** present when others still have to sign: who signed, and who is left */
   progress?: {
     documentName: string;
@@ -2711,20 +2850,69 @@ export const signByToken = async (
     .where(and(eq(field.documentId, doc.id), eq(field.signerId, sgn.id)));
 
   // a required field must be filled before the signature is accepted. Signature
-  // and initials are satisfied by the adopted signature; a date fills itself
+  // and initials are satisfied by the adopted signature; a date fills itself.
+  // Required text and checkbox fields that share a group are an either/or
+  // choice (a W-9 takes an SSN or an EIN): any one filled satisfies them all
   const hasAdopted = Boolean(adopted || options?.signatureImage);
+  const isFilled = (f: FieldRow): boolean => {
+    const typed = options?.textValues?.[f.id];
+    if (f.type === "checkbox") return (typed ?? f.value) === "true";
+    return Boolean((typed ?? f.value ?? "").trim());
+  };
+  const eitherOr = (f: FieldRow) =>
+    f.groupId !== null && (f.type === "text" || f.type === "checkbox");
   const missingRequired = myFields.some((f) => {
     if (!f.required) return false;
-    const typed = options?.textValues?.[f.id];
-    if (f.type === "checkbox") return (typed ?? f.value) !== "true";
-    if (f.type === "text" || f.type === "dropdown" || f.type === "radio")
-      return !(typed ?? f.value ?? "").trim();
+    if (eitherOr(f))
+      return !myFields.some(
+        (g) => g.groupId === f.groupId && eitherOr(g) && isFilled(g),
+      );
+    if (
+      f.type === "checkbox" ||
+      f.type === "text" ||
+      f.type === "dropdown" ||
+      f.type === "radio"
+    )
+      return !isFilled(f);
     if (f.type === "signature" || f.type === "initials") return !hasAdopted;
     return false;
   });
   if (missingRequired) return { ok: false, error: "missing_required" };
 
+  // a sensitive value must match its field's format, and it is sealed before
+  // it is stored, so nothing is written unless every one of them is valid
+  const sensitiveValues = new Map<string, string>();
+  const invalidFields: string[] = [];
   for (const f of myFields) {
+    if (!f.sensitive) continue;
+    const typed = (options?.textValues?.[f.id] ?? "").trim();
+    if (!typed) continue;
+    const format = sensitiveFormatOrNull(f.format);
+    const normalized = format ? normalizeSensitive(format, typed) : typed;
+    if (normalized === null) invalidFields.push(f.id);
+    else sensitiveValues.set(f.id, normalized);
+  }
+  if (invalidFields.length > 0)
+    return { ok: false, error: "invalid_format", fields: invalidFields };
+  if (sensitiveValues.size > 0 && !fieldCipher().available)
+    return { ok: false, error: "sensitive_fields_unavailable" };
+
+  for (const f of myFields) {
+    if (f.sensitive) {
+      // the mask is the only form of the value ever kept readable; the value
+      // itself is sealed and bound to this field
+      const plain = sensitiveValues.get(f.id);
+      const sealed = plain ? fieldCipher().encrypt(plain, f.id) : null;
+      await db
+        .update(field)
+        .set({
+          value: plain ? maskSensitive(plain) : null,
+          valueEncrypted: sealed?.ciphertext ?? null,
+          valueKeyVersion: sealed?.keyVersion ?? null,
+        })
+        .where(eq(field.id, f.id));
+      continue;
+    }
     const typed = options?.textValues?.[f.id];
     // text, checkbox, dropdown and radio fields carry the signer's own input
     // (free text, "true"/"" for a checkbox, or the chosen option); a date is
@@ -2795,7 +2983,7 @@ export const signByToken = async (
       .select()
       .from(field)
       .where(eq(field.documentId, doc.id));
-    const items = toStampItems(allFields, signers);
+    const items = toStampItems(allFields, signers, "sealed");
     const original = await loadPdf(doc.originalPdf, doc.originalPdfKey);
     const stamped = await stampFields(original, items);
     const signed = await signPdf(stamped, serviceSigner.pkcs12, {
@@ -2835,6 +3023,7 @@ export const signByToken = async (
       documentId: doc.id,
       name: doc.name,
       ownerId: doc.ownerId,
+      organizationId: doc.organizationId,
       signerCount: signers.length,
     });
   }
@@ -3217,7 +3406,12 @@ export const declineByToken = async (
     type: "document.declined",
     data: { signer: sgn.name, reason: reason?.trim() || null },
   });
-  emitDocumentVoided({ documentId: doc.id, ownerId: doc.ownerId });
+  emitDocumentVoided({
+    documentId: doc.id,
+    ownerId: doc.ownerId,
+    organizationId: doc.organizationId,
+    reason: "declined",
+  });
   return {
     ok: true,
     documentId: doc.id,
@@ -3246,6 +3440,11 @@ export const voidDocument = async (
     .set({ status: "voided", updatedAt: new Date() })
     .where(eq(document.id, id));
   await appendProvenance(db, id, { type: "document.voided", data: {} });
-  emitDocumentVoided({ documentId: id, ownerId: doc.ownerId });
+  emitDocumentVoided({
+    documentId: id,
+    ownerId: doc.ownerId,
+    organizationId: doc.organizationId,
+    reason: "voided",
+  });
   return true;
 };

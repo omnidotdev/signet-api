@@ -10,6 +10,10 @@ import {
   saveTemplateFromOwnedDraft,
 } from "./templateService.ts";
 
+/** The account's own templates, leaving out the built-in ones listed first */
+const ownedTemplates = async (db: Db, ownerId: string) =>
+  (await listTemplates(db, ownerId)).filter((t) => !t.builtIn);
+
 const tinyPdf = async () => {
   const doc = await PDFDocument.create();
   doc.addPage([612, 792]);
@@ -57,7 +61,7 @@ describe("templates", () => {
     const saved = await saveTemplateFromDraft(db, draft.id, draft.manageToken);
     expect(saved?.id).toBeString();
 
-    const templates = await listTemplates(db, "owner-1");
+    const templates = await ownedTemplates(db, "owner-1");
     expect(templates).toHaveLength(1);
     expect(templates[0]?.name).toBe("NDA");
     expect(templates[0]?.fieldCount).toBe(2);
@@ -112,7 +116,7 @@ describe("templates", () => {
     // the owner can
     const saved = await saveTemplateFromOwnedDraft(db, draft.id, "owner-9", []);
     expect(saved?.id).toBeString();
-    expect(await listTemplates(db, "owner-9")).toHaveLength(1);
+    expect(await ownedTemplates(db, "owner-9")).toHaveLength(1);
   });
 
   test("a template is scoped to its owner", async () => {
@@ -123,13 +127,13 @@ describe("templates", () => {
       ownerId: "owner-1",
     });
     await saveTemplateFromDraft(db, draft.id, draft.manageToken);
-    const [tpl] = await listTemplates(db, "owner-1");
+    const [tpl] = await ownedTemplates(db, "owner-1");
     expect(
       await createDraftFromTemplate(db, tpl?.id as string, "other-owner", [
         { name: "Y" },
       ]),
     ).toEqual({ ok: false, error: "not_found" });
-    expect(await listTemplates(db, "other-owner")).toHaveLength(0);
+    expect(await ownedTemplates(db, "other-owner")).toHaveLength(0);
   });
 
   test("a multi-signer template keeps each field with its signer's role", async () => {
@@ -171,7 +175,7 @@ describe("templates", () => {
       },
     ]);
     await saveTemplateFromDraft(db, draft.id, draft.manageToken);
-    const [tpl] = await listTemplates(db, "owner-1");
+    const [tpl] = await ownedTemplates(db, "owner-1");
     expect(tpl?.roles).toEqual(["Signer 1", "Signer 2"]);
 
     const started = await createDraftFromTemplate(
@@ -202,7 +206,7 @@ describe("templates", () => {
       ownerId: "owner-1",
     });
     await saveTemplateFromDraft(db, draft.id, draft.manageToken);
-    const [tpl] = await listTemplates(db, "owner-1");
+    const [tpl] = await ownedTemplates(db, "owner-1");
     expect(
       await createDraftFromTemplate(db, tpl?.id as string, "owner-1", [
         { name: "Only one" },
@@ -244,7 +248,7 @@ describe("templates", () => {
       },
     ]);
     await saveTemplateFromDraft(db, draft.id, draft.manageToken);
-    const [tpl] = await listTemplates(db, "owner-1");
+    const [tpl] = await ownedTemplates(db, "owner-1");
     const started = await createDraftFromTemplate(
       db,
       tpl?.id as string,

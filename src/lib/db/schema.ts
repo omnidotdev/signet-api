@@ -165,6 +165,17 @@ export const field = pgTable("field", {
   dateFormat: text("date_format"),
   /** sender-chosen ink for this field's mark, as #rrggbb; null uses the default */
   color: text("color"),
+  /**
+   * a text field holding a sensitive value (a tax ID): its value is sealed in
+   * valueEncrypted and `value` only ever holds the mask (last 4 digits shown)
+   */
+  sensitive: boolean("sensitive").notNull().default(false),
+  /** the format a sensitive value must match: ssn | ein, null for any text */
+  format: text("format"),
+  /** the sealed value of a sensitive field (see fieldCipher), null until signed */
+  valueEncrypted: text("value_encrypted"),
+  /** the field key version that sealed valueEncrypted, so keys can rotate */
+  valueKeyVersion: integer("value_key_version"),
 });
 
 /** A field stored on a reusable template: its position plus how it behaves */
@@ -186,6 +197,10 @@ export interface TemplateField {
   groupId?: string | null;
   dateFormat?: string | null;
   color?: string | null;
+  /** a text field holding a sensitive value (see field.sensitive) */
+  sensitive?: boolean;
+  /** the format a sensitive value must match: ssn | ein */
+  format?: string | null;
 }
 
 /** A reusable document + field layout an owner can start new documents from */

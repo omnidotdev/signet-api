@@ -96,6 +96,81 @@ becomes its own sent document. All rows are validated before anything is
 created; a batch with an invalid row is rejected whole (`invalid_rows`, with
 the row indexes).
 
+### Sensitive fields
+
+A text field can be marked sensitive, for a value such as a taxpayer
+identification number (`sensitive: true` on a field in the editor or a
+template). A sensitive field can also require a format: `ssn`
+(`###-##-####`) or `ein` (`##-#######`), checked when the signer submits
+(`422 invalid_format` with the field ids). Required text or checkbox fields
+that share a `groupId` are an either/or choice: filling any one satisfies the
+group (the W-9's SSN and EIN boxes work this way).
+
+A sensitive value is encrypted before it is stored (AES-256-GCM, keys in
+`SIGNET_FIELD_KEYS` as a `version:base64key` list; new values use the highest
+version, older versions stay listed to read older values). Without the key, a
+document with a sensitive field cannot be sent or signed (`503
+sensitive_fields_unavailable`). A sensitive field needs a signed-in sender, so
+an anonymous draft cannot hold one.
+
+The value is shown only masked, the last four digits visible (`***-**-6789`),
+including on the progress copy while others still sign. `GET
+/api/documents/:id` lists the masked values in `sensitiveFields`. A member of
+the document's workspace (the sender, when it has no workspace) can reveal one
+from a signed-in session with `POST /api/documents/:id/fields/:fieldId/reveal`;
+API keys and product integrations cannot. Each reveal is written to the
+provenance ledger (`field.revealed`), never with the value. The value never
+appears in logs, emails, events, URLs, or the account export.
+
+The sealed PDF carries the value, because it is the form. A document with a
+sensitive field is never attached to an email: the completion email links to
+it instead. A workspace member downloads it from a signed-in session, and a
+signer downloads it with a fresh one-time code each time (`POST
+/api/sign/:token/download/code` emails the code, then `POST
+/api/sign/:token/download` with `{ "code": "..." }` returns the file; the plain
+`GET /sign/:token/download` answers `403 code_required`). Every download is
+written to the ledger (`document.downloaded`).
+
+### Built-in templates
+
+Every account can start from the built-in W-9 template (id `w9`), the official
+IRS Form W-9 with its fields placed: name, business name, tax classification,
+address, the SSN or EIN (sensitive), and the Part II signature and date. It is
+listed first in `GET /api/templates` (`builtIn: true`).
+
+### Sending a template with a cover document
+
+`POST /api/templates/:id/send` creates one document from a template (saved or
+built-in) and sends it. An optional `cover` (`{ "title", "text" }`, text in a
+small markdown subset) is laid out as pages placed before the template and
+ends with a signature and date line for the first signer:
+
+```json
+{
+  "signers": [{ "name": "Ada Lovelace", "email": "ada@example.com" }],
+  "name": "Acme partner onboarding",
+  "verification": "email_otp",
+  "cover": { "title": "Acme partner agreement", "text": "# Terms\n\n..." }
+}
+```
+
+It answers `201` with `documentId`, `status`, and `documentUrl`; signing links
+are emailed, never returned. `"draft": true` creates it without sending.
+
+### Product integrations
+
+Other Omni products call Signet on behalf of the person using them, with no
+API key to paste. Each product has its own secret in `SIGNET_INTEGRATION_KEYS`
+(`name:secret`, comma separated) and sends it in `x-signet-integration-key`,
+with the person (`x-signet-owner-id`, `x-signet-owner-email`,
+`x-signet-owner-name`) and the workspace (`x-signet-organization-id`). The
+person must be a member of the workspace, checked with Warden on every request
+(`403 not_a_member`, or a retryable `503`). Mantle uses this to send a
+partner's onboarding (the program agreement plus the W-9), and learns of the
+result from the `signet.document.completed` and `signet.document.voided`
+events, which carry the document's `organizationId` (and, for a voided one,
+the `reason`) but never a field value.
+
 ### Document versions
 
 A signed document is never edited. To change a contract, upload the new file to
@@ -123,7 +198,8 @@ Each signature sends email: until the last one, the signer gets a receipt
 and the sender hears who signed and who is left (in order, the next signer
 also gets their link). The last signature sends every signer and the sender
 the finished document, with the signed PDF and its Certificate of Completion
-attached (or the link alone if the files are too large to attach).
+attached (or the link alone if the files are too large to attach, or if the
+document holds a sensitive field).
 
 While a document is out for signature, its preview and each later signer's
 copy show the signatures collected so far. Only the sealed PDF, produced once
@@ -148,8 +224,8 @@ part from `GET /account-export/:userId?personalWorkspaceId=<id>`, called with
 refused). It lists the person's saved signature, templates, API keys, and
 documents sent outside a workspace, and every document in their personal
 workspace with its signers, fields, and audit trail. It never carries a signing
-link, access code, one-time code, key secret, or PDF bytes, and is streamed as
-it is read.
+link, access code, one-time code, key secret, sensitive field value (only its
+mask), or PDF bytes, and is streamed as it is read.
 
 ## Try it
 

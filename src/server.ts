@@ -10,6 +10,10 @@ import {
 } from "./lib/auth/apiKeys.ts";
 import { loadAuthConfig } from "./lib/auth/config.ts";
 import {
+  parseIntegrationKeys,
+  resolveIntegration,
+} from "./lib/auth/integrations.ts";
+import {
   MembershipUnavailableError,
   membershipCheckFromEnv,
 } from "./lib/auth/membership.ts";
@@ -26,6 +30,7 @@ import {
   verifySession,
   verifyTransaction,
 } from "./lib/auth/session.ts";
+import { FieldCipherUnavailableError } from "./lib/crypto/fieldCipher.ts";
 import { getDb, runMigrations } from "./lib/db/client.ts";
 import { pendingCancellation } from "./lib/documents/cancellation.ts";
 import type { EditorField } from "./lib/documents/documentService.ts";
@@ -52,6 +57,7 @@ import {
   getSignedPdfForSignToken,
   getSignerFillData,
   getStatus,
+  hasSensitiveFields,
   listWorkspaceDocuments,
   MAX_EXPIRY_DAYS,
   MESSAGE_MAX_LENGTH,
@@ -62,6 +68,7 @@ import {
   renameOwnedDocument,
   resendSignerOtp,
   reviseOwnedDocument,
+  SensitiveRequiresAccountError,
   saveFields,
   saveFieldsForOwner,
   sendDraft,
@@ -78,6 +85,15 @@ import {
 import { expireDue, takeExpiringSoon } from "./lib/documents/expiry.ts";
 import { ensurePdf, UnsupportedUploadError } from "./lib/documents/ingest.ts";
 import { sendNotices } from "./lib/documents/sendNotices.ts";
+import type { Viewer } from "./lib/documents/sensitiveAccess.ts";
+import {
+  downloadSealedSensitive,
+  downloadWithCode,
+  issueDownloadCode,
+  revealSensitiveField,
+  sensitiveFieldSummaries,
+  signerDownloadNeedsCode,
+} from "./lib/documents/sensitiveAccess.ts";
 import { resolveMySignToken } from "./lib/documents/signAsMe.ts";
 import { signNotices } from "./lib/documents/signNotices.ts";
 import {
@@ -87,6 +103,7 @@ import {
   listTemplates,
   saveTemplateFromDraft,
   saveTemplateFromOwnedDraft,
+  sendTemplate,
 } from "./lib/documents/templateService.ts";
 import { sendCancellationEmail } from "./lib/email/cancellationEmail.ts";
 import type { CompletionFiles } from "./lib/email/completionEmail.ts";
@@ -226,6 +243,25 @@ const html = (markup: string) =>
 const seeOther = (location: string) =>
   new Response(null, { status: 303, headers: { location } });
 
+/** The HTTP status for a refused signature */
+const signErrorStatus = (error?: string): number => {
+  switch (error) {
+    case "not_found":
+      return 404;
+    case "locked":
+      return 401;
+    case "consent_required":
+    case "invalid_format":
+      return 422;
+    case "verification_required":
+      return 403;
+    case "sensitive_fields_unavailable":
+      return 503;
+    default:
+      return 409;
+  }
+};
+
 /** A signer-facing message for a failed one-time-code check */
 const otpErrorMessage = (error?: string): string => {
   switch (error) {
@@ -330,10 +366,13 @@ const runExpiry = async (now: Date) => {
  */
 const completionFiles = async (
   signToken: string | undefined,
+  documentId: string | undefined,
 ): Promise<CompletionFiles | null> => {
-  if (!signToken) return null;
+  if (!signToken || !documentId) return null;
   try {
     const db = getDb();
+    // a document holding a sensitive value is never attached to any email
+    if (await hasSensitiveFields(db, documentId)) return null;
     const signedPdf = await getSignedPdfForSignToken(db, signToken);
     if (!signedPdf) return null;
     const certificatePdf = await buildCertificateForToken(db, signToken).catch(
@@ -346,11 +385,22 @@ const completionFiles = async (
   }
 };
 
-const notifyAfterSign = (result: Awaited<ReturnType<typeof signByToken>>) => {
+const notifyAfterSign = async (
+  result: Awaited<ReturnType<typeof signByToken>>,
+) => {
+  const isProtected =
+    result.completion && result.documentId
+      ? await hasSensitiveFields(getDb(), result.documentId).catch(() => true)
+      : false;
   const finished = result.completion
-    ? completionFiles(result.completion.signers[0]?.signToken)
+    ? completionFiles(
+        result.completion.signers[0]?.signToken,
+        result.documentId,
+      )
     : Promise.resolve(null);
-  for (const notice of signNotices(result, appBaseUrl)) {
+  for (const notice of signNotices(result, appBaseUrl, {
+    protected: isProtected,
+  })) {
     switch (notice.kind) {
       case "request":
         if (result.documentId)
@@ -415,6 +465,25 @@ const notifyAfterDecline = (
 
 const SERVICE_KEY = process.env.SIGNET_SERVICE_KEY;
 
+// other Omni products calling on a person's behalf (see integrations)
+const INTEGRATIONS = parseIntegrationKeys(process.env.SIGNET_INTEGRATION_KEYS);
+if (hasDb && INTEGRATIONS.length === 0) {
+  console.warn(
+    "SIGNET_INTEGRATION_KEYS not set, product integrations (e.g. Mantle partner onboarding) disabled",
+  );
+}
+
+/**
+ * The person asking, for sensitive-field access: only an interactive session
+ * (the app or a browser sign-in) counts, never an API key or an integration
+ */
+const viewerOf = (session: Session): Viewer => ({
+  sub: session.sub,
+  email: session.email,
+  workspaceIds: (session.workspaces ?? []).map((w) => w.id),
+  interactive: !session.apiKeyId && !session.integration,
+});
+
 /** The sender's display name from the app proxy, sent URL-encoded */
 const decodeHeaderName = (raw: string | undefined): string | undefined => {
   if (!raw) return undefined;
@@ -438,6 +507,16 @@ const app = new Elysia()
   // server-side, so raw exception messages never reach a client. Validation,
   // not-found, and deliberate statuses keep their own responses
   .onError(({ code, error, request, set }) => {
+    // a document with a sensitive field cannot go out without the field key,
+    // and a draft without an account cannot hold one
+    if (error instanceof FieldCipherUnavailableError) {
+      set.status = 503;
+      return { ok: false, error: error.code };
+    }
+    if (error instanceof SensitiveRequiresAccountError) {
+      set.status = 400;
+      return { ok: false, error: error.code };
+    }
     if (code !== "UNKNOWN" && code !== "INTERNAL_SERVER_ERROR") return;
     console.error(
       "[signet] unhandled error",
@@ -474,6 +553,24 @@ const app = new Elysia()
         return { session: null, membershipUnavailable: true };
       }
     }
+    // another Omni product acting for a workspace member
+    if (headers["x-signet-integration-key"] !== undefined) {
+      if (!hasDb) return { session: null };
+      try {
+        const result = await resolveIntegration(
+          INTEGRATIONS,
+          headers,
+          isWorkspaceMember,
+        );
+        return result.ok
+          ? { session: result.session }
+          : { session: null, integrationError: result.error };
+      } catch (err) {
+        if (!(err instanceof MembershipUnavailableError)) throw err;
+        console.error("[signet] integration membership check unavailable", err);
+        return { session: null, membershipUnavailable: true };
+      }
+    }
     const ownerId = headers["x-signet-owner-id"];
     if (
       SERVICE_KEY &&
@@ -499,30 +596,46 @@ const app = new Elysia()
           : null,
     };
   })
-  .onBeforeHandle(({ session, headers, set, membershipUnavailable }) => {
-    // a key whose owner's membership cannot be confirmed is refused, but as a
-    // retryable outage rather than an invalid key
-    if (membershipUnavailable) {
-      set.status = 503;
-      set.headers["retry-after"] = "30";
-      return { ok: false, error: "temporarily_unavailable" };
-    }
-    // a presented key that is unknown, revoked, or whose owner has left its
-    // workspace is refused outright, never treated as an anonymous request
-    // that could still send
-    if (
-      !session &&
-      headers.authorization?.toLowerCase().startsWith("bearer ")
-    ) {
-      set.status = 401;
-      return { ok: false, error: "invalid_api_key" };
-    }
-    if (session?.apiKeyId && !apiKeyLimiter.take(session.apiKeyId)) {
-      set.status = 429;
-      set.headers["retry-after"] = "60";
-      return { ok: false, error: "rate_limited" };
-    }
-  })
+  .onBeforeHandle(
+    ({ session, headers, set, membershipUnavailable, integrationError }) => {
+      // a key whose owner's membership cannot be confirmed is refused, but as a
+      // retryable outage rather than an invalid key
+      if (membershipUnavailable) {
+        set.status = 503;
+        set.headers["retry-after"] = "30";
+        return { ok: false, error: "temporarily_unavailable" };
+      }
+      // a presented key that is unknown, revoked, or whose owner has left its
+      // workspace is refused outright, never treated as an anonymous request
+      // that could still send
+      if (
+        !session &&
+        headers.authorization?.toLowerCase().startsWith("bearer ")
+      ) {
+        set.status = 401;
+        return { ok: false, error: "invalid_api_key" };
+      }
+      // a product integration with a bad key, or acting for someone outside
+      // the workspace, is refused outright
+      if (integrationError) {
+        set.status = integrationError === "not_a_member" ? 403 : 401;
+        return { ok: false, error: integrationError };
+      }
+      if (session?.apiKeyId && !apiKeyLimiter.take(session.apiKeyId)) {
+        set.status = 429;
+        set.headers["retry-after"] = "60";
+        return { ok: false, error: "rate_limited" };
+      }
+      if (
+        session?.integration &&
+        !apiKeyLimiter.take(`integration:${session.integration}`)
+      ) {
+        set.status = 429;
+        set.headers["retry-after"] = "60";
+        return { ok: false, error: "rate_limited" };
+      }
+    },
+  )
   .get("/", ({ session }) =>
     html(landingPage(authEnabled ? authBar(session?.email) : "")),
   )
@@ -927,8 +1040,36 @@ if (hasDb) {
         set.status = 404;
         return { error: "not_found" };
       }
-      return detail;
+      // sensitive values appear only masked; the full value takes a reveal
+      const sensitiveFields = await sensitiveFieldSummaries(db, params.id);
+      return {
+        ...detail,
+        sensitive: sensitiveFields.length > 0,
+        sensitiveFields,
+      };
     })
+    // reveal one sensitive value to a workspace member, recorded in the ledger
+    .post(
+      "/api/documents/:id/fields/:fieldId/reveal",
+      async ({ params, session, set }) => {
+        if (!session) {
+          set.status = 401;
+          return { ok: false, error: "unauthorized" };
+        }
+        const result = await revealSensitiveField(
+          db,
+          params.id,
+          params.fieldId,
+          viewerOf(session),
+        );
+        set.headers["cache-control"] = "no-store";
+        if (!result.ok) {
+          set.status = result.error === "not_found" ? 404 : 403;
+          return result;
+        }
+        return result;
+      },
+    )
     // the document file (signed if sealed, else the original) for the owner, so
     // a sender can open any document from their history at any stage
     .get("/api/documents/:id/file", async ({ params, session, set, query }) => {
@@ -945,6 +1086,25 @@ if (hasDb) {
       if (!file) {
         set.status = 404;
         return { error: "not_found" };
+      }
+      // the sealed copy of a sensitive document carries the value: only an
+      // authorized member may download it, and each download is recorded
+      if (file.signed && (await hasSensitiveFields(db, params.id))) {
+        const sealed = await downloadSealedSensitive(
+          db,
+          params.id,
+          viewerOf(session),
+        );
+        if (!sealed.ok) {
+          set.status = sealed.error === "not_found" ? 404 : 403;
+          return { error: sealed.error };
+        }
+        set.headers["cache-control"] = "no-store";
+        return pdfResponse(
+          sealed.bytes,
+          pdfFileName(file.name),
+          query.disposition === "inline" ? "inline" : "attachment",
+        );
       }
       // Default to a download; an embedded in-app viewer requests ?disposition=inline
       return pdfResponse(
@@ -996,15 +1156,14 @@ if (hasDb) {
           actor: actorFromHeaders(headers, server?.requestIP(request)?.address),
         });
         if (!result.ok) {
-          set.status =
-            result.error === "not_found"
-              ? 404
-              : result.error === "consent_required"
-                ? 422
-                : 409;
-          return { ok: false, error: result.error };
+          set.status = signErrorStatus(result.error);
+          return {
+            ok: false,
+            error: result.error,
+            ...(result.fields ? { fields: result.fields } : {}),
+          };
         }
-        notifyAfterSign(result);
+        void notifyAfterSign(result);
         return { ok: true, completed: result.completed };
       },
       {
@@ -1738,19 +1897,14 @@ if (hasDb) {
           },
         );
         if (!result.ok) {
-          set.status =
-            result.error === "not_found"
-              ? 404
-              : result.error === "locked"
-                ? 401
-                : result.error === "consent_required"
-                  ? 422
-                  : result.error === "verification_required"
-                    ? 403
-                    : 409;
-          return { ok: false, error: result.error };
+          set.status = signErrorStatus(result.error);
+          return {
+            ok: false,
+            error: result.error,
+            ...(result.fields ? { fields: result.fields } : {}),
+          };
         }
-        notifyAfterSign(result);
+        void notifyAfterSign(result);
         return { ok: true, completed: result.completed };
       },
       {
@@ -1799,6 +1953,11 @@ if (hasDb) {
     )
     // signer downloads their signed copy
     .get("/sign/:token/download", async ({ params, set }) => {
+      // a sensitive document is never served on the link alone
+      if (await signerDownloadNeedsCode(db, params.token)) {
+        set.status = 403;
+        return { error: "code_required" };
+      }
       const signed = await getSignedPdfForSignToken(db, params.token);
       if (!signed) {
         set.status = 404;
@@ -1809,6 +1968,40 @@ if (hasDb) {
         pdfFileName((await documentNameForSignToken(db, params.token)) ?? ""),
       );
     })
+    // email a signer a one-time code that unlocks one download of their signed
+    // copy of a sensitive document
+    .post("/api/sign/:token/download/code", async ({ params, set }) => {
+      const result = await issueDownloadCode(db, params.token);
+      if (!result.ok) {
+        set.status = result.error === "not_found" ? 404 : 409;
+        return { ok: false, error: result.error };
+      }
+      return { ok: true, email: result.maskedEmail };
+    })
+    // exchange that code for the signed copy (the code is in the body, never
+    // the URL); each download is recorded in the ledger
+    .post(
+      "/api/sign/:token/download",
+      async ({ params, body, set }) => {
+        const result = await downloadWithCode(
+          db,
+          params.token,
+          body?.code ?? "",
+        );
+        if (!result.ok) {
+          set.status =
+            result.error === "not_found"
+              ? 404
+              : result.error === "invalid_code"
+                ? 401
+                : 409;
+          return { ok: false, error: result.error };
+        }
+        set.headers["cache-control"] = "no-store";
+        return pdfResponse(result.bytes, pdfFileName(result.documentName));
+      },
+      { body: t.Optional(t.Object({ code: t.Optional(t.String()) })) },
+    )
     // a signer downloads the Certificate of Completion for their document
     .get("/sign/:token/certificate", async ({ params, set }) => {
       const pdf = await buildCertificateForToken(db, params.token);
@@ -1835,6 +2028,11 @@ if (hasDb) {
     })
     // sender downloads the signed document
     .get("/d/:id/signed", async ({ params, headers, set }) => {
+      // a sensitive document is downloaded only by a signed-in member
+      if (await hasSensitiveFields(db, params.id)) {
+        set.status = 403;
+        return { error: "sign_in_required" };
+      }
       const signed = await getSignedPdf(db, params.id, manageTokenOf(headers));
       if (!signed) {
         set.status = 404;
@@ -1916,6 +2114,22 @@ if (hasDb) {
           set.status = 302;
           set.headers.location = "/login";
           return null;
+        }
+        if (await hasSensitiveFields(db, params.id)) {
+          const sealed = await downloadSealedSensitive(
+            db,
+            params.id,
+            viewerOf(session),
+          );
+          if (!sealed.ok) {
+            set.status = sealed.error === "not_found" ? 404 : 403;
+            return { error: sealed.error };
+          }
+          set.headers["cache-control"] = "no-store";
+          return pdfResponse(
+            sealed.bytes,
+            pdfFileName((await documentName(db, params.id)) ?? ""),
+          );
         }
         const signed = await getSignedPdfForMember(
           db,
@@ -2105,6 +2319,69 @@ if (hasDb) {
               { maxItems: BULK_SEND_MAX },
             ),
             message: t.Optional(t.String({ maxLength: MESSAGE_MAX_LENGTH })),
+          }),
+        },
+      )
+      // create (and by default send) one document from a template, with an
+      // optional cover document before it; signing links are emailed, never
+      // returned
+      .post(
+        "/api/templates/:id/send",
+        async ({ params, session, body, set }) => {
+          if (!session) {
+            set.status = 401;
+            return { ok: false, error: "unauthorized" };
+          }
+          const result = await sendTemplate(db, {
+            templateId: params.id,
+            ownerId: session.sub,
+            ownerEmail: session.email,
+            ownerName: session.name,
+            organizationId: session.organizationId,
+            workspaceIds: (session.workspaces ?? []).map((w) => w.id),
+            signers: body.signers,
+            name: body.name,
+            message: body.message,
+            verification: body.verification,
+            cover: body.cover,
+            draft: body.draft,
+          });
+          if (!result.ok) {
+            set.status = result.error === "not_found" ? 404 : 400;
+            return result;
+          }
+          for (const s of result.sent?.signers ?? []) {
+            if (!s.active || !s.email) continue;
+            await sendSigningLink(result.documentId, {
+              to: s.email,
+              signerName: s.name,
+              documentName: result.sent?.documentName ?? "",
+              signUrl: `${appBaseUrl}/sign/${s.signToken}`,
+            });
+          }
+          set.status = 201;
+          return {
+            ok: true,
+            documentId: result.documentId,
+            status: result.status,
+            documentUrl: `${appBaseUrl}/documents/${result.documentId}`,
+          };
+        },
+        {
+          body: t.Object({
+            signers: t.Array(
+              t.Object({ name: t.String(), email: t.String() }),
+              { minItems: 1, maxItems: 20 },
+            ),
+            name: t.Optional(t.String({ maxLength: 200 })),
+            message: t.Optional(t.String({ maxLength: MESSAGE_MAX_LENGTH })),
+            verification: t.Optional(
+              t.Union([t.Literal("none"), t.Literal("email_otp")]),
+            ),
+            cover: t.Optional(
+              t.Object({ title: t.String(), text: t.String() }),
+            ),
+            draft: t.Optional(t.Boolean()),
           }),
         },
       )
