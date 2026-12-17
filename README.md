@@ -142,8 +142,10 @@ listed first in `GET /api/templates` (`builtIn: true`).
 
 `POST /api/templates/:id/send` creates one document from a template (saved or
 built-in) and sends it. An optional `cover` (`{ "title", "text" }`, text in a
-small markdown subset) is laid out as pages placed before the template and
-ends with a signature and date line for the first signer:
+small markdown subset: `#` headings, paragraphs, `-` bullets, `1.` numbered
+items, `**bold**`, `*italic*`, links, and inline code) is laid out as pages
+placed before the template and ends with a signature and date line for the
+first signer:
 
 ```json
 {

@@ -102,16 +102,39 @@ describe("cover pages", () => {
       {
         kind: "paragraph",
         text: "You earn 15% on every sale your code brings.",
+        runs: [
+          { text: "You earn ", style: "regular" },
+          { text: "15%", style: "bold" },
+          { text: " on every sale your code brings.", style: "regular" },
+        ],
       },
       { kind: "heading", level: 2, text: "Payments" },
       {
         kind: "item",
         marker: "•",
         text: "Paid monthly once you reach the minimum",
+        runs: [
+          { text: "Paid monthly once you reach the minimum", style: "regular" },
+        ],
       },
-      { kind: "item", marker: "•", text: "Your W-9 must be on file" },
-      { kind: "item", marker: "1.", text: "Share your code" },
-      { kind: "item", marker: "2.", text: "Get paid" },
+      {
+        kind: "item",
+        marker: "•",
+        text: "Your W-9 must be on file",
+        runs: [{ text: "Your W-9 must be on file", style: "regular" }],
+      },
+      {
+        kind: "item",
+        marker: "1.",
+        text: "Share your code",
+        runs: [{ text: "Share your code", style: "regular" }],
+      },
+      {
+        kind: "item",
+        marker: "2.",
+        text: "Get paid",
+        runs: [{ text: "Get paid", style: "regular" }],
+      },
     ]);
   });
 
