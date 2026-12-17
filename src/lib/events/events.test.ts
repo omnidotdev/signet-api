@@ -43,12 +43,13 @@ describe("signet event builders", () => {
     expect(e.data).not.toHaveProperty("fieldCount");
   });
 
-  test("signature.completed identifies the signer within the document", () => {
+  test("signature.completed identifies the signer within the document and workspace", () => {
     const e = signatureCompletedEvent({
       documentId: "doc-3",
       signerId: "sgn-9",
       signerName: "Ada Lovelace",
       ownerId: "owner-1",
+      organizationId: "org-1",
     });
     expect(e.type).toBe("signet.signature.completed");
     expect(e.subject).toBe("doc-3");
@@ -57,7 +58,18 @@ describe("signet event builders", () => {
       signerId: "sgn-9",
       signerName: "Ada Lovelace",
       ownerId: "owner-1",
+      organizationId: "org-1",
     });
+  });
+
+  test("signature.completed on a document with no workspace says so", () => {
+    const e = signatureCompletedEvent({
+      documentId: "doc-3",
+      signerId: "sgn-9",
+      signerName: "Ada Lovelace",
+      ownerId: null,
+    });
+    expect(e.data.organizationId).toBeNull();
   });
 
   test("document.completed reports the final signer count", () => {

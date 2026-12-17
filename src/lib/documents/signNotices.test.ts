@@ -104,6 +104,34 @@ describe("emails a signature sets off", () => {
       "request:grace@example.com",
     ]);
   });
+
+  test("in order, a sender who signs next gets only their link, not a progress note", async () => {
+    const draft = await createDraft(db, {
+      name: "Partner onboarding",
+      pdf: await blankPdf(),
+      ownerId: "owner",
+      ownerEmail: "owner@example.com",
+      signingMode: "sequential",
+      signers: [
+        { name: "Ada", email: "ada@example.com" },
+        { name: "Owner", email: "Owner@Example.com" },
+      ],
+    });
+    const sent = await sendDraft(db, draft.id, draft.manageToken);
+    const [a, owner] = (sent?.signers ?? []).map((s) => s.signToken);
+
+    const first = signNotices(await sign(a, "Ada"), BASE);
+    expect(summary(first)).toEqual([
+      "receipt:ada@example.com",
+      "request:Owner@Example.com",
+    ]);
+
+    const last = signNotices(await sign(owner, "Owner"), BASE);
+    expect(summary(last)).toEqual([
+      "completion:Owner@Example.com",
+      "completion:ada@example.com",
+    ]);
+  });
 });
 
 const sendThreeWithOwnerSigning = async () => {

@@ -10,12 +10,13 @@ import type { Document, Template, TemplateField } from "../db/schema.ts";
 import { document, field, signer, template } from "../db/schema.ts";
 import { loadPdf } from "../storage/pdfStore.ts";
 import { BUILTIN_TEMPLATES, builtinTemplate } from "./builtinTemplates.ts";
-import type { CoverPages } from "./coverPages.ts";
+import type { CoverPages, SignatureBlock } from "./coverPages.ts";
 import {
   COVER_TEXT_MAX,
   COVER_TITLE_MAX,
   prependCover,
   renderCoverPages,
+  SIGNATURE_LABEL_MAX,
 } from "./coverPages.ts";
 import type {
   DraftRequest,
@@ -377,6 +378,14 @@ export interface SendTemplateInput {
   verification?: "none" | "email_otp";
   /** a text document placed before the template, signed by the first signer */
   cover?: { title: string; text: string };
+  /**
+   * The sender countersigns the cover after every other signer has signed:
+   * they are added as the last signer, with their own signature and date line
+   * on the cover under `label` (e.g. "Acme LLC, by Bea Owner") and no field on
+   * the template, and the document is signed in order. Needs a cover and the
+   * sender's email
+   */
+  countersign?: { label: string };
   /** create the document without sending it (nothing is emailed) */
   draft?: boolean;
 }
@@ -395,13 +404,16 @@ export type SendTemplateResult =
         | "not_found"
         | "signers_for_each_role"
         | "invalid_signers"
-        | "invalid_cover";
+        | "invalid_cover"
+        | "invalid_countersign";
     };
 
 /**
  * Create one document from a template (built-in or the owner's own), with an
  * optional cover document placed before it, addressed to a signer per role,
- * and send it unless asked for a draft. The caller emails the signers
+ * and send it unless asked for a draft. With a countersign, the sender signs
+ * the cover last, in order, so they are emailed their link only once the
+ * others have signed. The caller emails the signers who are active now
  */
 export const sendTemplate = async (
   db: Db,
@@ -418,6 +430,34 @@ export const sendTemplate = async (
   )
     return { ok: false, error: "invalid_signers" };
 
+  const signers = input.signers.map((s) => ({
+    name: s.name.trim(),
+    email: s.email?.trim(),
+  }));
+
+  // the sender countersigns as the last signer, on the cover only
+  const countersignLabel = input.countersign?.label?.trim() ?? "";
+  const countersignerEmail = input.ownerEmail?.trim() ?? "";
+  if (
+    input.countersign &&
+    (!input.cover ||
+      !countersignLabel ||
+      countersignLabel.length > SIGNATURE_LABEL_MAX ||
+      !EMAIL.test(countersignerEmail))
+  )
+    return { ok: false, error: "invalid_countersign" };
+  const blocks: SignatureBlock[] | undefined = input.countersign
+    ? [
+        { label: signers[0]?.name ?? "Signature", role: 0 },
+        { label: countersignLabel, role: signers.length },
+      ]
+    : undefined;
+  if (input.countersign)
+    signers.push({
+      name: input.ownerName?.trim() || countersignerEmail,
+      email: countersignerEmail,
+    });
+
   let pdf = await tpl.pdf();
   let fields = tpl.fields;
   if (input.cover) {
@@ -430,21 +470,19 @@ export const sendTemplate = async (
       text.length > COVER_TEXT_MAX
     )
       return { ok: false, error: "invalid_cover" };
-    const cover: CoverPages = await renderCoverPages(title, text);
+    const cover: CoverPages = await renderCoverPages(title, text, blocks);
     ({ pdf, fields } = await prependCover(cover, pdf, fields));
   }
 
   const draft = await createDraft(db, {
     name: input.name?.trim().slice(0, 200) || tpl.name,
     pdf,
-    signers: input.signers.map((s) => ({
-      name: s.name.trim(),
-      email: s.email?.trim(),
-    })),
+    signers,
     ownerId: input.ownerId,
     ownerEmail: input.ownerEmail,
     ownerName: input.ownerName,
     organizationId: input.organizationId,
+    signingMode: input.countersign ? "sequential" : "parallel",
     verificationLevel:
       input.verification === "email_otp" ? "email_otp" : "none",
     fields,

@@ -2970,6 +2970,7 @@ export const signByToken = async (
     signerId: sgn.id,
     signerName: adopted,
     ownerId: doc.ownerId,
+    organizationId: doc.organizationId,
   });
 
   // seal once every signer has signed

@@ -157,6 +157,14 @@ ends with a signature and date line for the first signer:
 It answers `201` with `documentId`, `status`, and `documentUrl`; signing links
 are emailed, never returned. `"draft": true` creates it without sending.
 
+An optional `countersign` (`{ "label": "Acme LLC, by Bea Owner" }`, needs a
+`cover`) has the sender countersign the cover: they are added as the last
+signer, with their own signature and date line on the cover under the label
+and no field on the template, and the document is signed in order. The sender
+is emailed their link (the usual signing request) once everyone before them
+has signed, or signs in the app at `/documents/:id/sign`. Without a cover or
+the sender's email it answers `400 invalid_countersign`.
+
 ### Product integrations
 
 Other Omni products call Signet on behalf of the person using them, with no
@@ -166,10 +174,11 @@ with the person (`x-signet-owner-id`, `x-signet-owner-email`,
 `x-signet-owner-name`) and the workspace (`x-signet-organization-id`). The
 person must be a member of the workspace, checked with Warden on every request
 (`403 not_a_member`, or a retryable `503`). Mantle uses this to send a
-partner's onboarding (the program agreement plus the W-9), and learns of the
-result from the `signet.document.completed` and `signet.document.voided`
-events, which carry the document's `organizationId` (and, for a voided one,
-the `reason`) but never a field value.
+partner's onboarding (the program agreement plus the W-9, which the sender
+countersigns), and learns of progress from the `signet.signature.completed`,
+`signet.document.completed` and `signet.document.voided` events, which carry
+the document's `organizationId` (and, for a voided one, the `reason`) but
+never a field value.
 
 ### Document versions
 
