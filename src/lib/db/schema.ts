@@ -9,6 +9,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -270,8 +271,42 @@ export const apiKey = pgTable(
   (t) => [index("api_key_owner_idx").on(t.ownerId)],
 );
 
+/**
+ * An idempotency key a product integration sent with a template send, so a
+ * retried request (say, after a timeout) returns the document the first one
+ * created instead of creating and emailing a second. Scoped to the
+ * integration and workspace; a key without a document is a send still in
+ * flight
+ */
+export const idempotencyKey = pgTable(
+  "idempotency_key",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    /** the integration that sent it, as named in SIGNET_INTEGRATION_KEYS */
+    integration: text("integration").notNull(),
+    /** workspace (Gatekeeper organization) the send was for */
+    organizationId: text("organization_id").notNull(),
+    key: text("key").notNull(),
+    /** the document the first request created, null while it is in flight */
+    documentId: uuid("document_id").references(() => document.id, {
+      onDelete: "cascade",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("idempotency_key_scope_idx").on(
+      t.integration,
+      t.organizationId,
+      t.key,
+    ),
+  ],
+);
+
 export type Document = typeof document.$inferSelect;
 export type ApiKey = typeof apiKey.$inferSelect;
+export type IdempotencyKey = typeof idempotencyKey.$inferSelect;
 export type Field = typeof field.$inferSelect;
 export type Signer = typeof signer.$inferSelect;
 export type SignatureEventRow = typeof signatureEvent.$inferSelect;

@@ -180,6 +180,25 @@ countersigns), and learns of progress from the `signet.signature.completed`,
 the document's `organizationId` (and, for a voided one, the `reason`) but
 never a field value.
 
+An integration may send an `idempotency-key` header (up to 255 printable
+characters) with `POST /api/templates/:id/send`. A repeat of the key from the
+same integration in the same workspace within 24 hours answers `200` with the
+document the first request created and `"replayed": true`, emailing no one
+again, so a retry after a timeout never sends a second request. A repeat while
+the first is still running answers `409 idempotency_in_progress` (retry
+shortly).
+
+To catch up on events it missed, an integration may read, with its key and
+`x-signet-organization-id` alone (no person):
+
+- `GET /api/integrations/documents/:id`: the document's `status`,
+  `completedAt`, and each signer's `orderIndex`, `status` and `signedAt` (no
+  name, email, or field value)
+- `GET /api/integrations/idempotency-keys/:key`: the `documentId` and `status`
+  of the document its idempotent send created
+
+Both answer `404` for a document or key the workspace does not hold.
+
 ### Document versions
 
 A signed document is never edited. To change a contract, upload the new file to
