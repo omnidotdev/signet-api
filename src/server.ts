@@ -2323,8 +2323,8 @@ if (hasDb) {
         },
       )
       // create (and by default send) one document from a template, with an
-      // optional cover document before it; signing links are emailed, never
-      // returned
+      // optional cover document before it the sender may countersign; signing
+      // links are emailed, never returned
       .post(
         "/api/templates/:id/send",
         async ({ params, session, body, set }) => {
@@ -2344,6 +2344,7 @@ if (hasDb) {
             message: body.message,
             verification: body.verification,
             cover: body.cover,
+            countersign: body.countersign,
             draft: body.draft,
           });
           if (!result.ok) {
@@ -2380,6 +2381,10 @@ if (hasDb) {
             ),
             cover: t.Optional(
               t.Object({ title: t.String(), text: t.String() }),
+            ),
+            // the sender countersigns the cover last, under this label
+            countersign: t.Optional(
+              t.Object({ label: t.String({ maxLength: 200 }) }),
             ),
             draft: t.Optional(t.Boolean()),
           }),

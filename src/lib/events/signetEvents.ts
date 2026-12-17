@@ -46,6 +46,8 @@ export interface SignatureEvent {
   signerId: string;
   signerName: string;
   ownerId: string | null;
+  /** the workspace the document belongs to, null when it has none */
+  organizationId?: string | null;
 }
 
 /** A document (and its signing request) was created */
@@ -87,6 +89,7 @@ export const signatureCompletedEvent = (s: SignatureEvent): EventInput => ({
     signerId: s.signerId,
     signerName: s.signerName,
     ownerId: s.ownerId,
+    organizationId: s.organizationId ?? null,
   },
 });
 

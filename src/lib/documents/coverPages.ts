@@ -6,7 +6,8 @@
  * The text is a small markdown subset: `#`, `##`, `###` headings, paragraphs,
  * `-`/`*` bullets, `1.` numbered items, and inline emphasis, links, and code
  * (shown as plain text). The last page ends with a signature line and a date
- * line for the first signer, returned as fields
+ * line for the first signer, returned as fields, and optionally a second pair
+ * for a party who countersigns
  */
 
 import type { PDFFont, PDFPage } from "pdf-lib";
@@ -24,8 +25,20 @@ const BODY_SIZE = 10.5;
 const LINE_GAP = 1.4;
 const INK = rgb(0.1, 0.1, 0.12);
 const MUTED = rgb(0.35, 0.35, 0.4);
-/** Height the signature block needs at the end of the text */
+/** Height one signature block needs at the end of the text */
 const SIGNATURE_BLOCK_H = 96;
+/** Longest label a signature line can carry */
+export const SIGNATURE_LABEL_MAX = 200;
+
+/** One signature and date line at the end of the cover, for a signer's role */
+export interface SignatureBlock {
+  /** shown under the signature line, e.g. "Acme LLC, by Bea Owner" */
+  label: string;
+  /** the signer role (index in signing order) whose fields these are */
+  role: number;
+}
+
+const DEFAULT_BLOCKS: SignatureBlock[] = [{ label: "Signature", role: 0 }];
 
 type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
@@ -154,14 +167,18 @@ export interface CoverPages {
   /** the rendered cover pages */
   pdf: Uint8Array;
   pageCount: number;
-  /** the signature and date fields for the first signer, on the last page */
+  /** the signature and date fields for each signature block, on the last page */
   fields: TemplateField[];
 }
 
-/** Lay out a titled text document into pages ending with a signature block */
+/**
+ * Lay out a titled text document into pages ending with signature blocks, one
+ * per block given (by default a single "Signature" line for the first signer)
+ */
 export const renderCoverPages = async (
   title: string,
   text: string,
+  blocks: SignatureBlock[] = DEFAULT_BLOCKS,
 ): Promise<CoverPages> => {
   const doc = await PDFDocument.create();
   const regular = await doc.embedFont(StandardFonts.Helvetica);
@@ -237,58 +254,72 @@ export const renderCoverPages = async (
     y -= 7;
   }
 
-  // the signature block: a signature line and a date line, labeled beneath
-  if (y - SIGNATURE_BLOCK_H < MARGIN) newPage();
-  const lineY = y - 60;
+  // the signature blocks: a signature line and a date line each, labeled
+  // beneath, kept together on the last page
+  if (y - SIGNATURE_BLOCK_H * blocks.length < MARGIN) newPage();
   const sigW = 260;
   const dateX = MARGIN + sigW + 40;
   const dateW = CONTENT_W - sigW - 40;
-  for (const [x, w, label] of [
-    [MARGIN, sigW, "Signature"],
-    [dateX, dateW, "Date"],
-  ] as const) {
-    page.drawLine({
-      start: { x, y: lineY },
-      end: { x: x + w, y: lineY },
-      thickness: 0.75,
-      color: MUTED,
-    });
-    page.drawText(label, {
-      x,
-      y: lineY - 13,
-      size: 9,
-      font: regular,
-      color: MUTED,
-    });
-  }
-
-  const pageCount = doc.getPageCount();
-  return {
-    pdf: await doc.save(),
-    pageCount,
-    fields: [
+  const fields: TemplateField[] = [];
+  const pageNumber = doc.getPageCount();
+  blocks.forEach((block, i) => {
+    const lineY = y - 60 - i * SIGNATURE_BLOCK_H;
+    // a long label wraps onto a second line, which still clears the next block
+    const label = wrap(
+      regular,
+      drawable(regular, block.label.trim() || "Signature"),
+      9,
+      sigW,
+    ).slice(0, 2);
+    for (const [x, w, lines] of [
+      [MARGIN, sigW, label],
+      [dateX, dateW, ["Date"]],
+    ] as const) {
+      page.drawLine({
+        start: { x, y: lineY },
+        end: { x: x + w, y: lineY },
+        thickness: 0.75,
+        color: MUTED,
+      });
+      lines.forEach((line, n) => {
+        page.drawText(line, {
+          x,
+          y: lineY - 13 - n * 11,
+          size: 9,
+          font: regular,
+          color: MUTED,
+        });
+      });
+    }
+    fields.push(
       {
         type: "signature",
-        page: pageCount,
+        page: pageNumber,
         x: MARGIN,
         y: lineY + 2,
         width: sigW,
         height: 24,
-        role: 0,
+        role: block.role,
         required: true,
       },
       {
         type: "date",
-        page: pageCount,
+        page: pageNumber,
         x: dateX,
         y: lineY + 2,
         width: dateW,
         height: 16,
-        role: 0,
+        role: block.role,
         required: true,
         dateFormat: "us",
       },
-    ],
+    );
+  });
+
+  return {
+    pdf: await doc.save(),
+    pageCount: doc.getPageCount(),
+    fields,
   };
 };
 

@@ -5,7 +5,7 @@ import { PDFDocument } from "pdf-lib";
 import { createTestDb } from "../../test/testDb.ts";
 import { createFieldCipher, setFieldCipher } from "../crypto/fieldCipher.ts";
 import type { Db } from "../db/client.ts";
-import { document, field } from "../db/schema.ts";
+import { document, field, signer } from "../db/schema.ts";
 import { builtinTemplate } from "./builtinTemplates.ts";
 import { parseCoverText, renderCoverPages } from "./coverPages.ts";
 import {
@@ -127,6 +127,21 @@ describe("cover pages", () => {
       ["date", cover.pageCount],
     ]);
   });
+
+  test("ends with a labeled signature and date line for each party", async () => {
+    const cover = await renderCoverPages("Agreement", AGREEMENT, [
+      { label: "Ada Payee", role: 0 },
+      { label: "Acme LLC, by Bea Owner", role: 1 },
+    ]);
+    expect(cover.fields.map((f) => [f.type, f.role])).toEqual([
+      ["signature", 0],
+      ["date", 0],
+      ["signature", 1],
+      ["date", 1],
+    ]);
+    const [first, , second] = cover.fields;
+    expect((second?.y ?? 0) < (first?.y ?? 0)).toBe(true);
+  });
 });
 
 describe("sending a template with a cover document", () => {
@@ -192,6 +207,91 @@ describe("sending a template with a cover document", () => {
     },
     SLOW,
   );
+
+  test(
+    "lets the sender countersign the agreement last, never the W-9",
+    async () => {
+      const ownerId = randomUUID();
+      const organizationId = randomUUID();
+      const result = await sendTemplate(db, {
+        templateId: "w9",
+        ownerId,
+        ownerEmail: "bea@acme.example",
+        ownerName: "Bea Owner",
+        organizationId,
+        workspaceIds: [organizationId],
+        signers: [{ name: "Ada Payee", email: "ada@example.com" }],
+        cover: { title: "Acme partner agreement", text: AGREEMENT },
+        countersign: { label: "Acme LLC, by Bea Owner" },
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+
+      // only the partner is emailed now; the sender's turn comes after
+      expect(result.sent?.signers.map((s) => [s.email, s.active])).toEqual([
+        ["ada@example.com", true],
+        ["bea@acme.example", false],
+      ]);
+
+      const [doc] = await db
+        .select()
+        .from(document)
+        .where(eq(document.id, result.documentId));
+      expect(doc?.signingMode).toBe("sequential");
+
+      const signers = await db
+        .select()
+        .from(signer)
+        .where(eq(signer.documentId, result.documentId));
+      const partner = signers.find((s) => s.orderIndex === 0);
+      const owner = signers.find((s) => s.orderIndex === 1);
+      expect(partner?.email).toBe("ada@example.com");
+      expect(owner).toMatchObject({
+        name: "Bea Owner",
+        email: "bea@acme.example",
+      });
+
+      const rows = await db
+        .select()
+        .from(field)
+        .where(eq(field.documentId, result.documentId));
+      const ownerFields = rows.filter((r) => r.signerId === owner?.id);
+      // a signature and a date on the agreement, nothing on the W-9
+      expect(ownerFields.map((r) => [r.type, r.page]).sort()).toEqual([
+        ["date", 1],
+        ["signature", 1],
+      ]);
+      expect(
+        rows
+          .filter((r) => r.page === 2)
+          .every((r) => r.signerId === partner?.id),
+      ).toBe(true);
+    },
+    SLOW,
+  );
+
+  test("refuses a countersign without a cover, a label, or the sender's email", async () => {
+    const base = {
+      templateId: "w9",
+      ownerId: randomUUID(),
+      ownerEmail: "bea@acme.example",
+      workspaceIds: [],
+      signers: [{ name: "Ada", email: "ada@example.com" }],
+      cover: { title: "Agreement", text: AGREEMENT },
+      countersign: { label: "Acme LLC, by Bea Owner" },
+    };
+    expect(await sendTemplate(db, { ...base, cover: undefined })).toEqual({
+      ok: false,
+      error: "invalid_countersign",
+    });
+    expect(
+      await sendTemplate(db, { ...base, countersign: { label: " " } }),
+    ).toEqual({ ok: false, error: "invalid_countersign" });
+    expect(await sendTemplate(db, { ...base, ownerEmail: undefined })).toEqual({
+      ok: false,
+      error: "invalid_countersign",
+    });
+  });
 
   test("refuses a signer without an email, a bad cover, or an unknown template", async () => {
     const base = {
