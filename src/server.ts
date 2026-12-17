@@ -83,7 +83,14 @@ import {
   voidDocument,
 } from "./lib/documents/documentService.ts";
 import { expireDue, takeExpiringSoon } from "./lib/documents/expiry.ts";
+import {
+  bindIdempotencyKey,
+  claimIdempotencyKey,
+  isValidIdempotencyKey,
+  releaseIdempotencyKey,
+} from "./lib/documents/idempotency.ts";
 import { ensurePdf, UnsupportedUploadError } from "./lib/documents/ingest.ts";
+import { createIntegrationRoutes } from "./lib/documents/integrationRoutes.ts";
 import { sendNotices } from "./lib/documents/sendNotices.ts";
 import type { Viewer } from "./lib/documents/sensitiveAccess.ts";
 import {
@@ -531,6 +538,17 @@ const app = new Elysia()
   // archive with its own service key. Mounted before the session and API key
   // resolution below, which would otherwise read its bearer as an API key
   .use(hasDb ? createAccountExportRoutes({ getDb }) : new Elysia())
+  // read-only document status for product integrations catching up on missed
+  // events; authenticated by the integration key alone, never a person
+  .use(
+    hasDb
+      ? createIntegrationRoutes({
+          getDb,
+          integrations: INTEGRATIONS,
+          take: (name) => apiKeyLimiter.take(`integration:${name}`),
+        })
+      : new Elysia(),
+  )
   // Resolve the signed-in sender. The signet-app front end proxies signed-in
   // requests server-to-server with no cookie, passing the user's identity in
   // headers authenticated by a shared service key; everything else reads the
@@ -2327,30 +2345,75 @@ if (hasDb) {
       // links are emailed, never returned
       .post(
         "/api/templates/:id/send",
-        async ({ params, session, body, set }) => {
+        async ({ params, session, body, headers, set }) => {
           if (!session) {
             set.status = 401;
             return { ok: false, error: "unauthorized" };
           }
-          const result = await sendTemplate(db, {
-            templateId: params.id,
-            ownerId: session.sub,
-            ownerEmail: session.email,
-            ownerName: session.name,
-            organizationId: session.organizationId,
-            workspaceIds: (session.workspaces ?? []).map((w) => w.id),
-            signers: body.signers,
-            name: body.name,
-            message: body.message,
-            verification: body.verification,
-            cover: body.cover,
-            countersign: body.countersign,
-            draft: body.draft,
-          });
+          // an integration may send an idempotency key, so a retried send
+          // returns the document its first request created
+          const presentedKey = headers["idempotency-key"]?.trim();
+          const idempotency =
+            presentedKey !== undefined &&
+            session.integration &&
+            session.organizationId
+              ? {
+                  integration: session.integration,
+                  organizationId: session.organizationId,
+                  key: presentedKey,
+                }
+              : null;
+          if (idempotency && !isValidIdempotencyKey(idempotency.key)) {
+            set.status = 400;
+            return { ok: false, error: "invalid_idempotency_key" };
+          }
+          const claim = idempotency
+            ? await claimIdempotencyKey(db, idempotency)
+            : null;
+          if (claim?.kind === "in_progress") {
+            set.status = 409;
+            set.headers["retry-after"] = "30";
+            return { ok: false, error: "idempotency_in_progress" };
+          }
+          if (claim?.kind === "replay") {
+            return {
+              ok: true,
+              documentId: claim.documentId,
+              status: claim.status === "draft" ? "draft" : "sent",
+              documentUrl: `${appBaseUrl}/documents/${claim.documentId}`,
+              replayed: true,
+            };
+          }
+          const reservationId =
+            claim?.kind === "new" ? claim.reservationId : null;
+          let result: Awaited<ReturnType<typeof sendTemplate>>;
+          try {
+            result = await sendTemplate(db, {
+              templateId: params.id,
+              ownerId: session.sub,
+              ownerEmail: session.email,
+              ownerName: session.name,
+              organizationId: session.organizationId,
+              workspaceIds: (session.workspaces ?? []).map((w) => w.id),
+              signers: body.signers,
+              name: body.name,
+              message: body.message,
+              verification: body.verification,
+              cover: body.cover,
+              countersign: body.countersign,
+              draft: body.draft,
+            });
+          } catch (err) {
+            if (reservationId) await releaseIdempotencyKey(db, reservationId);
+            throw err;
+          }
           if (!result.ok) {
+            if (reservationId) await releaseIdempotencyKey(db, reservationId);
             set.status = result.error === "not_found" ? 404 : 400;
             return result;
           }
+          if (reservationId)
+            await bindIdempotencyKey(db, reservationId, result.documentId);
           for (const s of result.sent?.signers ?? []) {
             if (!s.active || !s.email) continue;
             await sendSigningLink(result.documentId, {
@@ -2366,6 +2429,7 @@ if (hasDb) {
             documentId: result.documentId,
             status: result.status,
             documentUrl: `${appBaseUrl}/documents/${result.documentId}`,
+            replayed: false,
           };
         },
         {
