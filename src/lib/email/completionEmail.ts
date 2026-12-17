@@ -9,6 +9,11 @@ export interface CompletionEmail {
   documentName: string;
   /** where this recipient can view and download the finished document */
   downloadUrl: string;
+  /**
+   * the document holds a sensitive value (a tax ID): nothing is attached, and
+   * the link asks the recipient to sign in or confirm a one-time code
+   */
+  protected?: boolean;
 }
 
 /** The finished files to attach: the sealed PDF and its certificate */
@@ -24,7 +29,9 @@ const renderBody = (input: CompletionEmail, attached: boolean): string =>
     body: `<p style="margin:0;">Hi ${escapeHtml(input.recipientName)}, <strong>${escapeHtml(input.documentName)}</strong> has been signed by everyone.${
       attached
         ? " The signed document and its Certificate of Completion are attached."
-        : ""
+        : input.protected
+          ? " It holds sensitive information, so it is not attached. Open it in Signet to download it: you will be asked to sign in or to enter a one-time code we email you."
+          : ""
     }</p>`,
     button: { url: input.downloadUrl, label: "View signed document" },
     note: "The document carries a verifiable signature, a trusted timestamp, and a provenance trail.",
@@ -76,18 +83,20 @@ export const sendCompletionEmail = async (
   input: CompletionEmail,
   files?: CompletionFiles | null,
 ): Promise<void> => {
+  // a document holding a sensitive value is never attached, whatever was passed
+  const attachable = input.protected ? null : files;
   const send = (attached: boolean) =>
     notifications.sendEmail({
       to: input.to,
       subject: `Signed: ${input.documentName}`,
       body: renderBody(input, attached),
       html: true,
-      ...(attached && files
-        ? { attachments: completionAttachments(input.documentName, files) }
+      ...(attached && attachable
+        ? { attachments: completionAttachments(input.documentName, attachable) }
         : {}),
     });
   try {
-    if (files) {
+    if (attachable) {
       const result = await send(true);
       if (result.success) return;
       console.warn(

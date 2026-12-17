@@ -8,7 +8,9 @@
  * operation, and with no Vortex configured the provider is a noop.
  *
  * The event builders are pure (lifecycle data in, CloudEvents input out) so
- * their shapes can be unit-tested without a live provider.
+ * their shapes can be unit-tested without a live provider. No event ever
+ * carries a field value: a consumer that needs the document reads it from the
+ * API with its own access.
  */
 
 import type { EventInput } from "@omnidotdev/providers/events";
@@ -18,8 +20,25 @@ export interface DocumentEvent {
   documentId: string;
   name: string;
   ownerId: string | null;
+  /** the workspace the document belongs to, null when it has none */
+  organizationId?: string | null;
   signerCount: number;
   signingMode: string;
+}
+
+/** Why a document stopped accepting signatures before it completed */
+export type VoidReason =
+  | "voided"
+  | "declined"
+  | "revised"
+  | "deleted"
+  | "expired";
+
+export interface VoidedEvent {
+  documentId: string;
+  ownerId: string | null;
+  organizationId?: string | null;
+  reason: VoidReason;
 }
 
 export interface SignatureEvent {
@@ -53,6 +72,7 @@ export const documentSentEvent = (d: DocumentEvent): EventInput => ({
     documentId: d.documentId,
     name: d.name,
     ownerId: d.ownerId,
+    organizationId: d.organizationId ?? null,
     signerCount: d.signerCount,
     signingMode: d.signingMode,
   },
@@ -80,18 +100,24 @@ export const documentCompletedEvent = (
     documentId: d.documentId,
     name: d.name,
     ownerId: d.ownerId,
+    organizationId: d.organizationId ?? null,
     signerCount: d.signerCount,
   },
 });
 
-/** A document was voided before completion */
-export const documentVoidedEvent = (d: {
-  documentId: string;
-  ownerId: string | null;
-}): EventInput => ({
+/**
+ * A document stopped accepting signatures before it completed: voided by its
+ * sender, declined, replaced by a new version, deleted, or expired
+ */
+export const documentVoidedEvent = (d: VoidedEvent): EventInput => ({
   type: "signet.document.voided",
   subject: d.documentId,
-  data: { documentId: d.documentId, ownerId: d.ownerId },
+  data: {
+    documentId: d.documentId,
+    ownerId: d.ownerId,
+    organizationId: d.organizationId ?? null,
+    reason: d.reason,
+  },
 });
 
 /** Fire-and-forget emit: never throws into the caller, logs on failure */
@@ -117,7 +143,5 @@ export const emitDocumentCompleted = (
   d: Omit<DocumentEvent, "signingMode">,
 ): void => emit(documentCompletedEvent(d));
 
-export const emitDocumentVoided = (d: {
-  documentId: string;
-  ownerId: string | null;
-}): void => emit(documentVoidedEvent(d));
+export const emitDocumentVoided = (d: VoidedEvent): void =>
+  emit(documentVoidedEvent(d));

@@ -155,6 +155,13 @@
       "when": 1796582888568,
       "tag": "0021_signer_email_index",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797481309980,
+      "tag": "0022_sensitive_fields",
+      "breakpoints": true
     }
   ]
 }

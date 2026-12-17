@@ -1,6 +1,7 @@
 /**
  * Templates: a reusable document plus its field layout that an owner can start
- * new signing requests from. Templates are account-scoped (owner only).
+ * new signing requests from. Saved templates are account-scoped (owner only);
+ * built-in templates (see builtinTemplates) are offered to every account.
  */
 
 import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
@@ -8,6 +9,14 @@ import type { Db } from "../db/client.ts";
 import type { Document, Template, TemplateField } from "../db/schema.ts";
 import { document, field, signer, template } from "../db/schema.ts";
 import { loadPdf } from "../storage/pdfStore.ts";
+import { BUILTIN_TEMPLATES, builtinTemplate } from "./builtinTemplates.ts";
+import type { CoverPages } from "./coverPages.ts";
+import {
+  COVER_TEXT_MAX,
+  COVER_TITLE_MAX,
+  prependCover,
+  renderCoverPages,
+} from "./coverPages.ts";
 import type {
   DraftRequest,
   DraftSignerInput,
@@ -59,6 +68,8 @@ const storeTemplate = async (
     groupId: f.groupId,
     dateFormat: f.dateFormat,
     color: f.color,
+    sensitive: f.sensitive,
+    format: f.format,
   }));
   const roles =
     signers.length > 0
@@ -132,9 +143,14 @@ export interface TemplateSummary {
   fieldCount: number;
   /** signer role labels in signing order; one signer is needed per role */
   roles: string[];
+  /** a template shipped with Signet, offered to every account */
+  builtIn: boolean;
 }
 
-/** List an owner's templates, newest first */
+/** When the built-in templates were last revised, shown as their date */
+const BUILTIN_CREATED_AT = "2024-03-01T00:00:00.000Z";
+
+/** List the built-in templates, then an owner's own templates, newest first */
 export const listTemplates = async (
   db: Db,
   ownerId: string,
@@ -144,13 +160,50 @@ export const listTemplates = async (
     .from(template)
     .where(eq(template.ownerId, ownerId))
     .orderBy(desc(template.createdAt));
-  return rows.map((t) => ({
-    id: t.id,
-    name: t.name,
-    createdAt: t.createdAt.toISOString(),
-    fieldCount: (t.fields ?? []).length,
-    roles: t.roles ?? LEGACY_ROLES,
-  }));
+  return [
+    ...BUILTIN_TEMPLATES.map((t) => ({
+      id: t.id,
+      name: t.name,
+      createdAt: BUILTIN_CREATED_AT,
+      fieldCount: t.fields.length,
+      roles: t.roles,
+      builtIn: true,
+    })),
+    ...rows.map((t) => ({
+      id: t.id,
+      name: t.name,
+      createdAt: t.createdAt.toISOString(),
+      fieldCount: (t.fields ?? []).length,
+      roles: t.roles ?? LEGACY_ROLES,
+      builtIn: false,
+    })),
+  ];
+};
+
+/** A template to start a document from: a built-in one or one the owner saved */
+interface TemplateSource {
+  name: string;
+  roles: string[];
+  fields: TemplateField[];
+  pdf: () => Promise<Uint8Array>;
+}
+
+/** Resolve a built-in id or one of the owner's own templates, else null */
+const resolveTemplate = async (
+  db: Db,
+  templateId: string,
+  ownerId: string,
+): Promise<TemplateSource | null> => {
+  const builtin = builtinTemplate(templateId);
+  if (builtin) return builtin;
+  const tpl = await ownedTemplate(db, templateId, ownerId);
+  if (!tpl) return null;
+  return {
+    name: tpl.name,
+    roles: tpl.roles ?? LEGACY_ROLES,
+    fields: tpl.fields ?? [],
+    pdf: async () => Uint8Array.from(Buffer.from(tpl.pdfBase64, "base64")),
+  };
 };
 
 export type FromTemplateResult =
@@ -174,9 +227,9 @@ const ownedTemplate = async (
 };
 
 /** A draft of the template's PDF and layout, with signers filling its roles */
-const draftFromTemplate = (
+const draftFromTemplate = async (
   db: Db,
-  tpl: Template,
+  tpl: TemplateSource,
   ownerId: string,
   signers: DraftSignerInput[],
   ownerEmail?: string,
@@ -184,12 +237,12 @@ const draftFromTemplate = (
 ): Promise<DraftRequest> =>
   createDraft(db, {
     name: tpl.name,
-    pdf: Uint8Array.from(Buffer.from(tpl.pdfBase64, "base64")),
+    pdf: await tpl.pdf(),
     signers,
     ownerId,
     ownerEmail,
     organizationId,
-    fields: tpl.fields ?? [],
+    fields: tpl.fields,
   });
 
 /**
@@ -205,9 +258,9 @@ export const createDraftFromTemplate = async (
   ownerEmail?: string,
   organizationId?: string,
 ): Promise<FromTemplateResult> => {
-  const tpl = await ownedTemplate(db, templateId, ownerId);
+  const tpl = await resolveTemplate(db, templateId, ownerId);
   if (!tpl) return { ok: false, error: "not_found" };
-  if (signers.length < (tpl.roles ?? LEGACY_ROLES).length)
+  if (signers.length < tpl.roles.length)
     return { ok: false, error: "signers_for_each_role" };
   const draft = await draftFromTemplate(
     db,
@@ -265,10 +318,10 @@ export const bulkSendFromTemplate = async (
   if (input.rows.length === 0) return { ok: false, error: "no_rows" };
   if (input.rows.length > BULK_SEND_MAX)
     return { ok: false, error: "too_many_rows" };
-  const tpl = await ownedTemplate(db, input.templateId, input.ownerId);
+  const tpl = await resolveTemplate(db, input.templateId, input.ownerId);
   if (!tpl) return { ok: false, error: "not_found" };
 
-  const roleCount = (tpl.roles ?? LEGACY_ROLES).length;
+  const roleCount = tpl.roles.length;
   const invalid = input.rows.flatMap((row, i) =>
     row.length < roleCount ||
     row.some((s) => !s.name?.trim() || !EMAIL.test(s.email?.trim() ?? ""))
@@ -305,4 +358,107 @@ export const bulkSendFromTemplate = async (
     }
   }
   return { ok: true, sent, failed };
+};
+
+export interface SendTemplateInput {
+  templateId: string;
+  ownerId: string;
+  ownerEmail?: string;
+  /** the sender's display name, for signing emails */
+  ownerName?: string;
+  organizationId?: string;
+  workspaceIds: string[];
+  /** a signer (name and email) for each template role, in role order */
+  signers: DraftSignerInput[];
+  /** the document's name; the template's name when omitted */
+  name?: string;
+  message?: string;
+  /** "email_otp" to have each signer confirm a one-time code first */
+  verification?: "none" | "email_otp";
+  /** a text document placed before the template, signed by the first signer */
+  cover?: { title: string; text: string };
+  /** create the document without sending it (nothing is emailed) */
+  draft?: boolean;
+}
+
+export type SendTemplateResult =
+  | {
+      ok: true;
+      documentId: string;
+      status: "sent" | "draft";
+      /** who to email now, when sent */
+      sent: SendResult | null;
+    }
+  | {
+      ok: false;
+      error:
+        | "not_found"
+        | "signers_for_each_role"
+        | "invalid_signers"
+        | "invalid_cover";
+    };
+
+/**
+ * Create one document from a template (built-in or the owner's own), with an
+ * optional cover document placed before it, addressed to a signer per role,
+ * and send it unless asked for a draft. The caller emails the signers
+ */
+export const sendTemplate = async (
+  db: Db,
+  input: SendTemplateInput,
+): Promise<SendTemplateResult> => {
+  const tpl = await resolveTemplate(db, input.templateId, input.ownerId);
+  if (!tpl) return { ok: false, error: "not_found" };
+  if (input.signers.length < tpl.roles.length)
+    return { ok: false, error: "signers_for_each_role" };
+  if (
+    input.signers.some(
+      (s) => !s.name?.trim() || !EMAIL.test(s.email?.trim() ?? ""),
+    )
+  )
+    return { ok: false, error: "invalid_signers" };
+
+  let pdf = await tpl.pdf();
+  let fields = tpl.fields;
+  if (input.cover) {
+    const title = input.cover.title?.trim() ?? "";
+    const text = input.cover.text?.trim() ?? "";
+    if (
+      !title ||
+      !text ||
+      title.length > COVER_TITLE_MAX ||
+      text.length > COVER_TEXT_MAX
+    )
+      return { ok: false, error: "invalid_cover" };
+    const cover: CoverPages = await renderCoverPages(title, text);
+    ({ pdf, fields } = await prependCover(cover, pdf, fields));
+  }
+
+  const draft = await createDraft(db, {
+    name: input.name?.trim().slice(0, 200) || tpl.name,
+    pdf,
+    signers: input.signers.map((s) => ({
+      name: s.name.trim(),
+      email: s.email?.trim(),
+    })),
+    ownerId: input.ownerId,
+    ownerEmail: input.ownerEmail,
+    ownerName: input.ownerName,
+    organizationId: input.organizationId,
+    verificationLevel:
+      input.verification === "email_otp" ? "email_otp" : "none",
+    fields,
+  });
+  if (input.draft)
+    return { ok: true, documentId: draft.id, status: "draft", sent: null };
+
+  const sent = await sendOwnedDraft(
+    db,
+    draft.id,
+    input.ownerId,
+    input.workspaceIds,
+    { senderName: input.ownerName, message: input.message },
+  );
+  if (!sent) throw new Error("template send failed");
+  return { ok: true, documentId: draft.id, status: "sent", sent };
 };

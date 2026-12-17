@@ -72,10 +72,37 @@ describe("signet event builders", () => {
     expect(e.data).not.toHaveProperty("signingMode");
   });
 
-  test("document.voided is minimal", () => {
-    const e = documentVoidedEvent({ documentId: "doc-5", ownerId: null });
+  test("document.voided says why, with the workspace", () => {
+    const e = documentVoidedEvent({
+      documentId: "doc-5",
+      ownerId: null,
+      organizationId: "org-1",
+      reason: "declined",
+    });
     expect(e.type).toBe("signet.document.voided");
     expect(e.subject).toBe("doc-5");
-    expect(e.data).toEqual({ documentId: "doc-5", ownerId: null });
+    expect(e.data).toEqual({
+      documentId: "doc-5",
+      ownerId: null,
+      organizationId: "org-1",
+      reason: "declined",
+    });
+  });
+
+  test("document.completed names the workspace for consumers", () => {
+    const e = documentCompletedEvent({
+      documentId: "doc-6",
+      name: "W-9",
+      ownerId: "owner-1",
+      organizationId: "org-1",
+      signerCount: 1,
+    });
+    expect(e.data).toEqual({
+      documentId: "doc-6",
+      name: "W-9",
+      ownerId: "owner-1",
+      organizationId: "org-1",
+      signerCount: 1,
+    });
   });
 });

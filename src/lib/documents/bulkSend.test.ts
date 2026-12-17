@@ -13,6 +13,10 @@ import {
   saveTemplateFromDraft,
 } from "./templateService.ts";
 
+/** The account's own templates, leaving out the built-in ones listed first */
+const ownedTemplates = async (db: Db, ownerId: string) =>
+  (await listTemplates(db, ownerId)).filter((t) => !t.builtIn);
+
 const tinyPdf = async () => {
   const doc = await PDFDocument.create();
   doc.addPage([612, 792]);
@@ -52,7 +56,7 @@ const twoRoleTemplate = async (): Promise<string> => {
     },
   ]);
   await saveTemplateFromDraft(db, draft.id, draft.manageToken);
-  const [tpl] = await listTemplates(db, "owner-1");
+  const [tpl] = await ownedTemplates(db, "owner-1");
   return tpl?.id as string;
 };
 
