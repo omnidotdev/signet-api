@@ -198,4 +198,29 @@ describe("drawing the cover", () => {
       { type: "date", x: 372, y: expect.any(Number), width: 168, height: 16 },
     ]);
   });
+
+  test("stacks a signature label's lines under the signature line", async () => {
+    const drawn: { text: string; y: number }[] = [];
+    const original = PDFPage.prototype.drawText;
+    spyOn(PDFPage.prototype, "drawText").mockImplementation(function (
+      this: PDFPage,
+      text,
+      options,
+    ) {
+      drawn.push({ text, y: options?.y ?? 0 });
+      return original.call(this, text, options);
+    });
+
+    await renderCoverPages("Agreement", "Short terms.", [
+      { label: "Ada Partner", role: 0 },
+      { label: "Bea Owner\nOwner\nAcme LLC", role: 1 },
+    ]);
+
+    const line = (text: string) => drawn.find((d) => d.text === text);
+    expect(line("Bea Owner")).toBeDefined();
+    expect(line("Owner")).toBeDefined();
+    expect(line("Acme LLC")).toBeDefined();
+    expect(line("Bea Owner")!.y).toBeGreaterThan(line("Owner")!.y);
+    expect(line("Owner")!.y).toBeGreaterThan(line("Acme LLC")!.y);
+  });
 });

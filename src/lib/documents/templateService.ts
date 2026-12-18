@@ -381,7 +381,7 @@ export interface SendTemplateInput {
   /**
    * The sender countersigns the cover after every other signer has signed:
    * they are added as the last signer, with their own signature and date line
-   * on the cover under `label` (e.g. "Acme LLC, by Bea Owner") and no field on
+   * on the cover under `label`, one line per line (e.g. "Bea Owner\nOwner\nAcme LLC") and no field on
    * the template, and the document is signed in order. Needs a cover and the
    * sender's email
    */
