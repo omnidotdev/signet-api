@@ -32,7 +32,10 @@ export const SIGNATURE_LABEL_MAX = 200;
 
 /** One signature and date line at the end of the cover, for a signer's role */
 export interface SignatureBlock {
-  /** shown under the signature line, e.g. "Acme LLC, by Bea Owner" */
+  /**
+   * shown under the signature line, one line per line of the label, e.g.
+   * "Bea Owner\nOwner\nAcme LLC"
+   */
   label: string;
   /** the signer role (index in signing order) whose fields these are */
   role: number;
@@ -544,13 +547,14 @@ export const renderCoverPages = async (
   const pageNumber = doc.getPageCount();
   blocks.forEach((block, i) => {
     const lineY = y - 60 - i * SIGNATURE_BLOCK_H;
-    // a long label wraps onto a second line, which still clears the next block
-    const label = wrap(
-      regular,
-      drawable(regular, block.label.trim() || "Signature"),
-      9,
-      sigW,
-    ).slice(0, 2);
+    // each line of the label stacks under the signature line (name, title,
+    // company), a long line wrapping; four lines still clear the next block
+    const label = (block.label.trim() || "Signature")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .flatMap((line) => wrap(regular, drawable(regular, line), 9, sigW))
+      .slice(0, 4);
     for (const [x, w, lines] of [
       [MARGIN, sigW, label],
       [dateX, dateW, ["Date"]],
