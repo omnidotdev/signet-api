@@ -537,8 +537,9 @@ export const renderCoverPages = async (
     y -= 7;
   }
 
-  // the signature blocks: a signature line and a date line each, labeled
-  // beneath, kept together on the last page
+  // the signature blocks: "Signature:" and "Date:" each label the line they
+  // sit in front of, the signer's name, title and company stack under the
+  // signature line, all kept together on the last page
   if (y - SIGNATURE_BLOCK_H * blocks.length < MARGIN) newPage();
   const sigW = 260;
   const dateX = MARGIN + sigW + 40;
@@ -547,36 +548,34 @@ export const renderCoverPages = async (
   const pageNumber = doc.getPageCount();
   blocks.forEach((block, i) => {
     const lineY = y - 60 - i * SIGNATURE_BLOCK_H;
-    // the line is captioned "Signature", then each line of the label stacks
-    // under it (name, title, company), a long line wrapping; four lines
-    // still clear the next block
+    // each line of the label stacks under the signature line, a long line
+    // wrapping; four lines still clear the next block
     const named = block.label
       .split("\n")
       .map((line) => line.trim())
-      .filter(Boolean);
-    const label = (
-      /^signature$/i.test(named[0] ?? "") ? named : ["Signature", ...named]
-    )
+      .filter(Boolean)
+      .filter((line, n) => n > 0 || !/^signature$/i.test(line))
       .flatMap((line) => wrap(regular, drawable(regular, line), 9, sigW))
       .slice(0, 4);
-    for (const [x, w, lines] of [
-      [MARGIN, sigW, label],
-      [dateX, dateW, ["Date"]],
+    // the lines and fields keep their place (sent documents rely on it), so
+    // each label hangs just in front of its line: "Signature:" in the left
+    // margin, "Date:" in the gap between the two lines
+    for (const [x, w, caption] of [
+      [MARGIN, sigW, "Signature:"],
+      [dateX, dateW, "Date:"],
     ] as const) {
+      page.drawText(caption, {
+        x: x - regular.widthOfTextAtSize(caption, 9) - 4,
+        y: lineY + 2,
+        size: 9,
+        font: regular,
+        color: MUTED,
+      });
       page.drawLine({
         start: { x, y: lineY },
         end: { x: x + w, y: lineY },
         thickness: 0.75,
         color: MUTED,
-      });
-      lines.forEach((line, n) => {
-        page.drawText(line, {
-          x,
-          y: lineY - 13 - n * 11,
-          size: 9,
-          font: regular,
-          color: MUTED,
-        });
       });
     }
     fields.push(
@@ -602,6 +601,15 @@ export const renderCoverPages = async (
         dateFormat: "us",
       },
     );
+    named.forEach((line, n) => {
+      page.drawText(line, {
+        x: MARGIN,
+        y: lineY - 13 - n * 11,
+        size: 9,
+        font: regular,
+        color: MUTED,
+      });
+    });
   });
 
   return {

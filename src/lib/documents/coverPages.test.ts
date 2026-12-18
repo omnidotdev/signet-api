@@ -222,10 +222,13 @@ describe("drawing the cover", () => {
     expect(line("Acme LLC")).toBeDefined();
     expect(line("Bea Owner")!.y).toBeGreaterThan(line("Owner")!.y);
     expect(line("Owner")!.y).toBeGreaterThan(line("Acme LLC")!.y);
-    // every signature line is captioned, right above the signer's name
-    const captions = drawn.filter((d) => d.text === "Signature");
+    // "Signature:" and "Date:" sit in front of their lines, never under them
+    const captions = drawn.filter((d) => d.text === "Signature:");
     expect(captions).toHaveLength(2);
-    expect(captions[1]!.y).toBeGreaterThan(line("Bea Owner")!.y);
-    expect(captions[1]!.y - line("Bea Owner")!.y).toBeLessThan(15);
+    expect(drawn.filter((d) => d.text === "Date:")).toHaveLength(2);
+    expect(captions[1]!.y).toBeGreaterThan(line("Bea Owner")!.y + 11);
+    expect(drawn.some((d) => d.text === "Signature" || d.text === "Date")).toBe(
+      false,
+    );
   });
 });
