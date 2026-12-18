@@ -1,5 +1,27 @@
 # @omnidotdev/signet-api
 
+## 0.11.0
+
+### Minor Changes
+
+- [#141](https://github.com/omnidotdev/signet-api/pull/141) [`90a6db6`](https://github.com/omnidotdev/signet-api/commit/90a6db651f491a1bf9222c307a1735666a97e096) Thanks [@coopbri](https://github.com/coopbri)! - Other Omni products can now send documents through Signet on behalf of a workspace member, so connecting them takes no API key. Mantle uses this to send a partner their agreement and W-9.
+
+- [#141](https://github.com/omnidotdev/signet-api/pull/141) [`90a6db6`](https://github.com/omnidotdev/signet-api/commit/90a6db651f491a1bf9222c307a1735666a97e096) Thanks [@coopbri](https://github.com/coopbri)! - Mark a text field as sensitive, for a tax ID like an SSN or EIN: its value is encrypted, shown only masked, never emailed, and each reveal or download of the signed copy is recorded. A built-in W-9 template is included, and a template can now be sent with an agreement placed before it.
+
+- [#142](https://github.com/omnidotdev/signet-api/pull/142) [`e97b219`](https://github.com/omnidotdev/signet-api/commit/e97b219d88346d4be40f9623ce43387636941afa) Thanks [@coopbri](https://github.com/coopbri)! - A template sent with a cover document can now be countersigned by the sender, who signs the cover after everyone else and gets the usual email when it is their turn. Signature events now also say which workspace the document belongs to.
+
+### Patch Changes
+
+- [#137](https://github.com/omnidotdev/signet-api/pull/137) [`ebca488`](https://github.com/omnidotdev/signet-api/commit/ebca48833a34744f90c783b37c7d9e1e19f8dab0) Thanks [@coopbri](https://github.com/coopbri)! - An API key now works only while the person who created it still belongs to the key's workspace. Membership is checked with Warden on every use (`AUTHZ_API_URL` and `AUTHZ_SERVICE_KEY`), so a former member's key can no longer read, void, or delete that workspace's documents; it gets `401 invalid_api_key`. When membership cannot be checked the request gets a retryable `503`, and in production, with `AUTHZ_API_URL` unset, workspace keys are refused. A person's keys for a workspace are also revoked when they are removed from it (`member.removed`), and all of their keys when their account is deleted (`user.deleted`)
+
+- [#144](https://github.com/omnidotdev/signet-api/pull/144) [`49723b9`](https://github.com/omnidotdev/signet-api/commit/49723b9766a1d8e6e1a725acf775e0d4586f10ba) Thanks [@coopbri](https://github.com/coopbri)! - Bold and italic text in a cover document now prints in bold and italic, and links and inline code show without their markdown marks.
+
+- [#143](https://github.com/omnidotdev/signet-api/pull/143) [`0f4d194`](https://github.com/omnidotdev/signet-api/commit/0f4d19478e3a247fbf6b6ed6094fb0db795e55d4) Thanks [@coopbri](https://github.com/coopbri)! - A product sending through Signet can now retry a send safely without the signer getting a second request, and can check a document's progress if it missed an update.
+
+- [#146](https://github.com/omnidotdev/signet-api/pull/146) [`1b8b436`](https://github.com/omnidotdev/signet-api/commit/1b8b436a869cc8aa5a1ca76602a14f27da6c6980) Thanks [@coopbri](https://github.com/coopbri)! - Signature lines on a document's cover page are now labeled "Signature:" and "Date:" in front of each line, with the signer's name, title and company listed under it.
+
+- [#145](https://github.com/omnidotdev/signet-api/pull/145) [`fc4ea04`](https://github.com/omnidotdev/signet-api/commit/fc4ea04c8c2b279d5bee4bdab6924d56cfee99d8) Thanks [@coopbri](https://github.com/coopbri)! - A signature label can now have several lines (for example name, title and company), each drawn on its own line under the signature line.
+
 ## 0.10.0
 
 ### Minor Changes
