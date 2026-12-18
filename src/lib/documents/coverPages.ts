@@ -547,12 +547,16 @@ export const renderCoverPages = async (
   const pageNumber = doc.getPageCount();
   blocks.forEach((block, i) => {
     const lineY = y - 60 - i * SIGNATURE_BLOCK_H;
-    // each line of the label stacks under the signature line (name, title,
-    // company), a long line wrapping; four lines still clear the next block
-    const label = (block.label.trim() || "Signature")
+    // the line is captioned "Signature", then each line of the label stacks
+    // under it (name, title, company), a long line wrapping; four lines
+    // still clear the next block
+    const named = block.label
       .split("\n")
       .map((line) => line.trim())
-      .filter(Boolean)
+      .filter(Boolean);
+    const label = (
+      /^signature$/i.test(named[0] ?? "") ? named : ["Signature", ...named]
+    )
       .flatMap((line) => wrap(regular, drawable(regular, line), 9, sigW))
       .slice(0, 4);
     for (const [x, w, lines] of [
