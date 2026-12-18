@@ -2,4 +2,4 @@
 "@omnidotdev/signet-api": patch
 ---
 
-Every signature line on a document's cover page is now captioned "Signature", with the signer's name, title and company listed under it.
+Signature lines on a document's cover page are now labeled "Signature:" and "Date:" in front of each line, with the signer's name, title and company listed under it.
