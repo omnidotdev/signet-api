@@ -1,5 +1,5 @@
 import type { EmailAttachment } from "@omnidotdev/providers/notifications";
-
+import { pdfFileName } from "../http/downloadName.ts";
 import { notifications } from "../providers/index.ts";
 import { emailShell, escapeHtml } from "./shell.ts";
 
@@ -37,33 +37,21 @@ const renderBody = (input: CompletionEmail, attached: boolean): string =>
     note: "The document carries a verifiable signature, a trusted timestamp, and a provenance trail.",
   });
 
-/**
- * A file name from the document's title: no folder separators (the mail
- * service would read them as a path) and no doubled extension
- */
-const fileBase = (title: string): string =>
-  title
-    .replace(/\.(pdf|docx|png|jpe?g)$/i, "")
-    .replace(/[\\/]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim() || "document";
-
 /** The attachments for a finished document */
 export const completionAttachments = (
   documentName: string,
   files: CompletionFiles,
 ): EmailAttachment[] => {
-  const base = fileBase(documentName);
   return [
     {
-      filename: `${base}.pdf`,
+      filename: pdfFileName(documentName),
       content: files.signedPdf,
       contentType: "application/pdf",
     },
     ...(files.certificatePdf
       ? [
           {
-            filename: `${base} certificate.pdf`,
+            filename: pdfFileName(documentName, "certificate"),
             content: files.certificatePdf,
             contentType: "application/pdf",
           },

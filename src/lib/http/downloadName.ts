@@ -1,16 +1,21 @@
 /**
- * A PDF file name from a document's title as the app shows it, so a download
- * is named after the document (never a doubled ".pdf", never characters a file
- * system rejects). An optional suffix tells related files apart
+ * A PDF file name from a document's title, in lowercase kebab case
+ * ("MatterForge partner onboarding" becomes matterforge-partner-onboarding.pdf),
+ * so a download is named after the document with no spaces, no doubled ".pdf"
+ * and nothing a file system rejects. Accents fold to plain letters and other
+ * scripts are kept. An optional suffix tells related files apart
  */
 export const pdfFileName = (title: string, suffix?: string): string => {
+  const kebab = (s: string) =>
+    s
+      .normalize("NFKD")
+      .replace(/\p{M}/gu, "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, "-")
+      .replace(/^-+|-+$/g, "");
   const base =
-    title
-      .replace(/\.(pdf|docx|png|jpe?g)$/i, "")
-      .replace(/[\p{Cc}\\/:*?"<>|]/gu, " ")
-      .replace(/\s+/g, " ")
-      .trim() || "document";
-  return `${base}${suffix ? ` ${suffix}` : ""}.pdf`;
+    kebab(title.replace(/\.(pdf|docx|png|jpe?g)$/i, "")) || "document";
+  return `${[base, suffix && kebab(suffix)].filter(Boolean).join("-")}.pdf`;
 };
 
 /**
