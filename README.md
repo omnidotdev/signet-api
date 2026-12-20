@@ -265,6 +265,10 @@ bun test        # signing + provenance unit tests
 bun run demo    # writes a signed PDF to ~/Downloads/signet-demo
 ```
 
+### Client IP behind a proxy
+
+The audit trail records each signer's IP. By default it is the right-most `X-Forwarded-For` entry, which the reverse proxy in front of the API (or signet-app) sets, and the socket address without one. A header such as `CF-Connecting-IP` is believed only when `TRUSTED_PROXY_HEADERS` names it (comma-separated, or `none`), because any client can send it: set `TRUSTED_PROXY_HEADERS=cf-connecting-ip` behind Cloudflare. Unset, it is trusted only on Kubernetes, where hosted Signet runs behind the Fractal edge. Set `TRUSTED_PROXY_HOPS` when more than one proxy appends to `X-Forwarded-For`.
+
 ## Roadmap (see plan)
 
 `~/projects/omni/plans/2026-11-12-signet-gtm-parity-audit.md`
