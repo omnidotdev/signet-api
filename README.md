@@ -267,7 +267,7 @@ bun run demo    # writes a signed PDF to ~/Downloads/signet-demo
 
 ### Client IP behind a proxy
 
-The audit trail records each signer's IP. By default it is the right-most `X-Forwarded-For` entry, which the reverse proxy in front of the API (or signet-app) sets, and the socket address without one. A header such as `CF-Connecting-IP` is believed only when `TRUSTED_PROXY_HEADERS` names it (comma-separated, or `none`), because any client can send it: set `TRUSTED_PROXY_HEADERS=cf-connecting-ip` behind Cloudflare. Unset, it is trusted only on Kubernetes, where hosted Signet runs behind the Fractal edge. Set `TRUSTED_PROXY_HOPS` when more than one proxy appends to `X-Forwarded-For`.
+The audit trail records each signer's IP. By default it is the right-most `X-Forwarded-For` entry, which the reverse proxy in front of the API (or signet-app) sets, and the socket address without one. A header such as `CF-Connecting-IP` is believed only when `TRUSTED_PROXY_HEADERS` names it (comma-separated, or `none`), because any client can send it: set `TRUSTED_PROXY_HEADERS=cf-connecting-ip` behind Cloudflare. Unset, it is trusted only on Kubernetes, where hosted Signet runs behind the Fractal edge; on your own Kubernetes cluster without Cloudflare, set `none`. Set `TRUSTED_PROXY_HOPS` when more than one proxy appends to `X-Forwarded-For`, or `TRUSTED_PROXY_HOPS=0` when nothing sits in front of the API, so only the socket address is used.
 
 ## Roadmap (see plan)
 

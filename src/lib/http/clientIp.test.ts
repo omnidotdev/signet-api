@@ -38,4 +38,42 @@ describe("clientIp", () => {
     );
     expect(clientIp({}, null, {})).toBeNull();
   });
+
+  test("reads cf-connecting-ip behind the Fractal edge by FRACTAL_EDGE", () => {
+    expect(
+      clientIp({ "cf-connecting-ip": "203.0.113.8" }, "10.0.0.1", {
+        FRACTAL_EDGE: "cloudflare",
+      }),
+    ).toBe("203.0.113.8");
+  });
+
+  test("none or blank trusts no header, even on Kubernetes", () => {
+    const headers = {
+      "cf-connecting-ip": "198.51.100.1",
+      "x-forwarded-for": "203.0.113.7",
+    };
+    for (const value of ["none", "", " , "])
+      expect(
+        clientIp(headers, "10.0.0.1", {
+          KUBERNETES_SERVICE_HOST: "10.96.0.1",
+          TRUSTED_PROXY_HEADERS: value,
+        }),
+      ).toBe("203.0.113.7");
+  });
+
+  test("never trusts a forwarded chain named as a header", () => {
+    const headers = { "x-forwarded-for": "198.51.100.3, 203.0.113.7" };
+    expect(
+      clientIp(headers, "10.0.0.1", {
+        TRUSTED_PROXY_HEADERS: "x-forwarded-for",
+      }),
+    ).toBe("203.0.113.7");
+  });
+
+  test("a blank TRUSTED_PROXY_HOPS keeps the one-hop default", () => {
+    const headers = { "x-forwarded-for": "198.51.100.3, 203.0.113.7" };
+    expect(clientIp(headers, "10.0.0.1", { TRUSTED_PROXY_HOPS: "" })).toBe(
+      "203.0.113.7",
+    );
+  });
 });
