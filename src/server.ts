@@ -123,6 +123,7 @@ import {
   sendSignedReceiptEmail,
   sendSignerProgressEmail,
 } from "./lib/email/signProgressEmail.ts";
+import { clientIp } from "./lib/http/clientIp.ts";
 import { contentDisposition, pdfFileName } from "./lib/http/downloadName.ts";
 import { parseSignersField } from "./lib/http/signersField.ts";
 import { createIdpWebhookRoutes } from "./lib/idp/webhooks.ts";
@@ -158,18 +159,17 @@ const js = (path: string) =>
 
 /**
  * Derive the signer's network identity for the audit trail from request
- * headers. The front end runs as a reverse proxy, so the real client address
- * arrives in `x-forwarded-for` (leftmost hop) or `x-real-ip`; fall back to the
- * socket address. The user-agent is the signer's browser
+ * headers. The front end runs as a reverse proxy and forwards the one client
+ * address it resolved as `x-forwarded-for`; see `clientIp` for which headers
+ * are trusted. The user-agent is the signer's browser
  */
 const actorFromHeaders = (
   headers: Record<string, string | undefined>,
   socketAddress?: string | null,
-): { ip: string | null; userAgent: string | null } => {
-  const forwarded = headers["x-forwarded-for"]?.split(",")[0]?.trim();
-  const ip = forwarded || headers["x-real-ip"] || socketAddress || null;
-  return { ip: ip || null, userAgent: headers["user-agent"] ?? null };
-};
+): { ip: string | null; userAgent: string | null } => ({
+  ip: clientIp(headers, socketAddress),
+  userAgent: headers["user-agent"] ?? null,
+});
 
 // the public Omni Signing Root CA, published so verifiers can trust the chain
 const ROOT_CA_PATH = requireFile.resolve("../certs/omni-signing-root-ca.pem");
