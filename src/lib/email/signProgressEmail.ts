@@ -1,3 +1,4 @@
+import describeError from "../logging/describeError.ts";
 import { notifications } from "../providers/index.ts";
 import { emailShell, escapeHtml } from "./shell.ts";
 
@@ -61,7 +62,7 @@ export const sendSignedReceiptEmail = async (
       html: true,
     });
   } catch (err) {
-    console.warn("[signet] signed-receipt email failed", err);
+    console.warn("[signet] signed-receipt email failed", describeError(err));
   }
 };
 
@@ -80,6 +81,6 @@ export const sendSignerProgressEmail = async (
       html: true,
     });
   } catch (err) {
-    console.warn("[signet] signer-progress email failed", err);
+    console.warn("[signet] signer-progress email failed", describeError(err));
   }
 };

@@ -1,3 +1,4 @@
+import describeError from "../logging/describeError.ts";
 import { notifications } from "../providers/index.ts";
 import { emailShell, escapeHtml } from "./shell.ts";
 
@@ -36,6 +37,6 @@ export const sendExpiredEmail = async (input: ExpiredEmail): Promise<void> => {
       html: true,
     });
   } catch (err) {
-    console.warn("[signet] expired email failed", err);
+    console.warn("[signet] expired email failed", describeError(err));
   }
 };

@@ -1,3 +1,4 @@
+import describeError from "../logging/describeError.ts";
 import { notifications } from "../providers/index.ts";
 import { emailQuote, emailShell, escapeHtml } from "./shell.ts";
 
@@ -35,6 +36,6 @@ export const sendDeclineEmail = async (input: DeclineEmail): Promise<void> => {
       html: true,
     });
   } catch (err) {
-    console.warn("[signet] decline email failed", err);
+    console.warn("[signet] decline email failed", describeError(err));
   }
 };

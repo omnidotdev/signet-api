@@ -1,5 +1,6 @@
 import type { EmailAttachment } from "@omnidotdev/providers/notifications";
 import { pdfFileName } from "../http/downloadName.ts";
+import describeError from "../logging/describeError.ts";
 import { notifications } from "../providers/index.ts";
 import { emailShell, escapeHtml } from "./shell.ts";
 
@@ -87,15 +88,15 @@ export const sendCompletionEmail = async (
     if (attachable) {
       const result = await send(true);
       if (result.success) return;
+      // the provider logs why: its error can name the recipient
       console.warn(
         "[signet] completion email with attachments refused, sending the link only",
-        result.error,
       );
     }
     const result = await send(false);
     if (!result.success)
-      console.warn("[signet] completion email failed", result.error);
+      console.warn("[signet] completion email refused by the provider");
   } catch (err) {
-    console.warn("[signet] completion email failed", err);
+    console.warn("[signet] completion email failed", describeError(err));
   }
 };

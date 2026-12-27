@@ -2,6 +2,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
+import describeError from "../logging/describeError.ts";
 import * as schema from "./schema.ts";
 
 export type Db = NodePgDatabase<typeof schema>;
@@ -21,7 +22,7 @@ export const getDb = (): Db => {
   // CNPG switchover sends 57P01); the pool discards it and reconnects on the
   // next query, but an unhandled "error" event would crash the whole process
   pool.on("error", (err) => {
-    console.warn("[signet] idle database connection lost", err.message);
+    console.warn("[signet] idle database connection lost", describeError(err));
   });
   db = drizzle(pool, { schema });
   return db;

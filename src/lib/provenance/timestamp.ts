@@ -15,6 +15,8 @@
 import { createHash } from "node:crypto";
 import forge from "node-forge";
 
+import describeError from "../logging/describeError.ts";
+
 const SHA256_OID = "2.16.840.1.101.3.4.2.1";
 
 /** A trusted timestamp over a hash */
@@ -194,7 +196,7 @@ export const requestTimestampTokenDer = async (
     const token = resp.value[1] as forge.asn1.Asn1;
     return forge.asn1.toDer(token).getBytes();
   } catch (err) {
-    console.warn("[signet] timestamp token request failed", err);
+    console.warn("[signet] timestamp token request failed", describeError(err));
     return null;
   }
 };
@@ -221,7 +223,7 @@ export const requestTimestamp = async (
     const respDer = Buffer.from(await res.arrayBuffer()).toString("latin1");
     return parseTimestampResponse(respDer, tsa);
   } catch (err) {
-    console.warn("[signet] timestamp request failed", err);
+    console.warn("[signet] timestamp request failed", describeError(err));
     return null;
   }
 };

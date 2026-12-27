@@ -1,3 +1,4 @@
+import describeError from "../logging/describeError.ts";
 import { notifications } from "../providers/index.ts";
 import { emailShell, escapeHtml } from "./shell.ts";
 
@@ -60,6 +61,6 @@ export const sendCancellationEmail = async (
       ...(input.sender?.email ? { replyTo: input.sender.email } : {}),
     });
   } catch (err) {
-    console.warn("[signet] cancellation email failed", err);
+    console.warn("[signet] cancellation email failed", describeError(err));
   }
 };

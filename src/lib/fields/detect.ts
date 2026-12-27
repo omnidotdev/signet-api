@@ -8,6 +8,8 @@
  * cannot be parsed still signs (the whole-document signature always applies).
  */
 
+import describeError from "../logging/describeError.ts";
+
 export type FieldType = "signature" | "date" | "initials" | "text";
 
 export interface DetectedField {
@@ -226,7 +228,7 @@ export const detectFields = async (
   } catch (err) {
     console.warn(
       "[signet] field detection failed, signing without fields",
-      err,
+      describeError(err),
     );
     return [];
   }

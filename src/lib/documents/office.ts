@@ -11,6 +11,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import namedError from "../logging/namedError.ts";
+
 /** Override the binary name/path when LibreOffice is installed elsewhere */
 const SOFFICE = process.env.SOFFICE_PATH || "soffice";
 /** A conversion that runs longer than this is treated as stuck and killed */
@@ -29,7 +31,7 @@ const runSoffice = (args: string[]): Promise<void> =>
     const child = spawn(SOFFICE, args, { stdio: "ignore" });
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      reject(new Error("office conversion timed out"));
+      reject(namedError("OfficeTimeout", "office conversion timed out"));
     }, CONVERT_TIMEOUT_MS);
     child.on("error", (err) => {
       clearTimeout(timer);
@@ -38,7 +40,13 @@ const runSoffice = (args: string[]): Promise<void> =>
     child.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0) resolve();
-      else reject(new Error(`office conversion exited with code ${code}`));
+      else
+        reject(
+          namedError(
+            "OfficeExitFailure",
+            `office conversion exited with code ${code}`,
+          ),
+        );
     });
   });
 
@@ -70,7 +78,10 @@ export const convertOfficeToPdf = async (
     ]);
     const pdf = await readFile(join(dir, "in.pdf"));
     if (pdf.length === 0)
-      throw new Error("office conversion produced no output");
+      throw namedError(
+        "OfficeOutputEmpty",
+        "office conversion produced no output",
+      );
     return new Uint8Array(pdf);
   } finally {
     await rm(dir, { recursive: true, force: true });

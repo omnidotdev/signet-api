@@ -16,6 +16,7 @@
 
 import forge from "node-forge";
 
+import describeError from "../logging/describeError.ts";
 import { requestTimestampTokenDer } from "../provenance/timestamp.ts";
 
 // id-aa-timeStampToken (RFC 3161)
@@ -132,7 +133,7 @@ export const embedSignatureTimestamp = async (
     const out = raw.slice(0, contentsStart) + padded + raw.slice(contentsEnd);
     return Uint8Array.from(Buffer.from(out, "latin1"));
   } catch (err) {
-    console.warn("[signet] PAdES-T timestamp embed failed", err);
+    console.warn("[signet] PAdES-T timestamp embed failed", describeError(err));
     return pdf;
   }
 };
