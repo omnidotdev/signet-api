@@ -14,6 +14,7 @@
  */
 
 import type { EventInput } from "@omnidotdev/providers/events";
+import describeError from "../logging/describeError.ts";
 import { events } from "../providers/index.ts";
 
 export interface DocumentEvent {
@@ -128,7 +129,11 @@ const emit = (event: EventInput): void => {
   events
     .emit(event)
     .catch((err) =>
-      console.warn("[signet] event emit failed", event.type, err),
+      console.warn(
+        "[signet] event emit failed",
+        event.type,
+        describeError(err),
+      ),
     );
 };
 

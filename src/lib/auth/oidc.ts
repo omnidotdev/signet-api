@@ -7,6 +7,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import namedError from "../logging/namedError.ts";
 import type { AuthConfig } from "./config.ts";
 import type { Session } from "./session.ts";
 
@@ -27,7 +28,12 @@ const discover = (issuer: string): Promise<Discovery> => {
   if (cached) return cached;
   const pending = fetch(`${issuer}/.well-known/openid-configuration`)
     .then((res) => {
-      if (!res.ok) throw new Error(`discovery ${res.status}`);
+      if (!res.ok)
+        throw namedError(
+          "DiscoveryFailed",
+          `discovery ${res.status}`,
+          res.status,
+        );
       return res.json() as Promise<Discovery>;
     })
     .catch((err) => {
@@ -91,7 +97,12 @@ const exchangeCode = async (
       code_verifier: verifier,
     }),
   });
-  if (!res.ok) throw new Error(`token exchange ${res.status}`);
+  if (!res.ok)
+    throw namedError(
+      "TokenExchangeFailed",
+      `token exchange ${res.status}`,
+      res.status,
+    );
   return res.json() as Promise<{ id_token?: string; access_token?: string }>;
 };
 
@@ -158,7 +169,8 @@ export const completeLogin = async (
   expectedNonce: string,
 ): Promise<Session> => {
   const tokens = await exchangeCode(config, code, verifier);
-  if (!tokens.id_token) throw new Error("no id_token in token response");
+  if (!tokens.id_token)
+    throw namedError("IdTokenMissing", "no id_token in token response");
 
   const discovery = await discover(config.issuer);
   let jwks = jwksCache.get(config.issuer);
@@ -171,9 +183,10 @@ export const completeLogin = async (
     issuer: discovery.issuer,
     audience: config.clientId,
   });
-  if (!payload.sub) throw new Error("id_token missing sub");
+  if (!payload.sub)
+    throw namedError("IdTokenSubMissing", "id_token missing sub");
   if (expectedNonce && payload.nonce !== expectedNonce)
-    throw new Error("nonce mismatch");
+    throw namedError("NonceMismatch", "nonce mismatch");
 
   let email = typeof payload.email === "string" ? payload.email : "";
   let name = typeof payload.name === "string" ? payload.name : undefined;

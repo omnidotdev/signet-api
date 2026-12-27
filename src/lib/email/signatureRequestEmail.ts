@@ -1,3 +1,4 @@
+import describeError from "../logging/describeError.ts";
 import { fromAs, notifications } from "../providers/index.ts";
 import { emailQuote, emailShell, escapeHtml } from "./shell.ts";
 
@@ -98,6 +99,6 @@ export const sendSignatureRequestEmail = async (
       ...(input.senderEmail ? { replyTo: input.senderEmail } : {}),
     });
   } catch (err) {
-    console.warn("[signet] signature-request email failed", err);
+    console.warn("[signet] signature-request email failed", describeError(err));
   }
 };

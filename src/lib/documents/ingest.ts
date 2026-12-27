@@ -11,6 +11,7 @@
 
 import { PDFDocument } from "pdf-lib";
 
+import describeError from "../logging/describeError.ts";
 import { convertOfficeToPdf, isOfficeConverterAvailable } from "./office.ts";
 
 /** Thrown when an upload is not a format we can turn into a PDF */
@@ -95,7 +96,7 @@ const converted = async (
   try {
     return await run();
   } catch (err) {
-    console.warn("[signet] upload conversion failed", err);
+    console.warn("[signet] upload conversion failed", describeError(err));
     throw new UnsupportedUploadError("the uploaded file could not be read");
   }
 };

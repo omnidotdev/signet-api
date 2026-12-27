@@ -4,7 +4,7 @@ import { revokeMemberApiKeys, revokeUserApiKeys } from "../auth/apiKeys.ts";
 import type { Db } from "../db/client.ts";
 import type { WorkspaceDeletionResult } from "../documents/workspaceDeletion.ts";
 import { deleteWorkspaceData } from "../documents/workspaceDeletion.ts";
-import { logSafeError } from "../logging/logSafeError.ts";
+import describeError from "../logging/describeError.ts";
 
 /** Constant-time check of a hex HMAC-SHA256 signature over the raw body */
 const verifySignature = (
@@ -115,7 +115,7 @@ export const createIdpWebhookRoutes = ({
         } catch (err) {
           console.error(
             `[signet] member.removed for ${userId} in ${organizationId} failed`,
-            logSafeError(err),
+            describeError(err),
           );
           set.status = 500;
           return { error: "Internal Server Error" };
@@ -137,7 +137,7 @@ export const createIdpWebhookRoutes = ({
         } catch (err) {
           console.error(
             `[signet] user.deleted for ${userId} failed`,
-            logSafeError(err),
+            describeError(err),
           );
           set.status = 500;
           return { error: "Internal Server Error" };
@@ -167,7 +167,7 @@ export const createIdpWebhookRoutes = ({
       } catch (err) {
         console.error(
           `[signet] organization.deleted for ${organizationId} failed`,
-          logSafeError(err),
+          describeError(err),
         );
         set.status = 500;
         return { error: "Internal Server Error" };

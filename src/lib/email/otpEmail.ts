@@ -1,4 +1,5 @@
 import { OTP_TTL_MS } from "../documents/otp.ts";
+import describeError from "../logging/describeError.ts";
 import { notifications } from "../providers/index.ts";
 import { emailShell, escapeHtml } from "./shell.ts";
 
@@ -43,6 +44,6 @@ export const sendOtpEmail = async (input: OtpEmail): Promise<void> => {
       html: true,
     });
   } catch (err) {
-    console.warn("[signet] verification-code email failed", err);
+    console.warn("[signet] verification-code email failed", describeError(err));
   }
 };

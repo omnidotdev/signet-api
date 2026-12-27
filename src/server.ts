@@ -127,7 +127,7 @@ import { clientIp } from "./lib/http/clientIp.ts";
 import { contentDisposition, pdfFileName } from "./lib/http/downloadName.ts";
 import { parseSignersField } from "./lib/http/signersField.ts";
 import { createIdpWebhookRoutes } from "./lib/idp/webhooks.ts";
-import { logSafeError, logSafeStack } from "./lib/logging/logSafeError.ts";
+import describeError, { stackFrames } from "./lib/logging/describeError.ts";
 import { runReminders } from "./lib/reminders/reminderJob.ts";
 import {
   getUserSignature,
@@ -390,7 +390,7 @@ const completionFiles = async (
   } catch (err) {
     console.warn(
       "[signet] could not read the finished files to attach",
-      logSafeError(err),
+      describeError(err),
     );
     return null;
   }
@@ -517,7 +517,7 @@ const app = new Elysia()
   // An unexpected failure answers with a generic error and logs the detail
   // server-side, so raw exception messages never reach a client. Validation,
   // not-found, and deliberate statuses keep their own responses
-  .onError(({ code, error, request, set }) => {
+  .onError(({ code, error, request, route, set }) => {
     // a document with a sensitive field cannot go out without the field key,
     // and a draft without an account cannot hold one
     if (error instanceof FieldCipherUnavailableError) {
@@ -529,14 +529,14 @@ const app = new Elysia()
       return { ok: false, error: error.code };
     }
     if (code !== "UNKNOWN" && code !== "INTERNAL_SERVER_ERROR") return;
-    // A failed query's error carries its parameters (signing tokens, signer
-    // details, field values), so only its safe summary and stack are logged
+    // The log names the route's pattern, what the error is and where it came
+    // from: a path carries a signing token, and a failed query's message its
+    // parameters (signer details, field values)
     console.error(
-      "[signet] unhandled error",
-      request.method,
-      new URL(request.url).pathname,
-      logSafeError(error),
-      logSafeStack(error),
+      [
+        `[signet] unhandled error ${request.method} ${route}: ${describeError(error)}`,
+        ...stackFrames(error),
+      ].join("\n"),
     );
     set.status = 500;
     return { ok: false, error: "internal_error" };
@@ -574,7 +574,10 @@ const app = new Elysia()
         };
       } catch (err) {
         if (!(err instanceof MembershipUnavailableError)) throw err;
-        console.error("[signet] API key membership check unavailable", err);
+        console.error(
+          "[signet] API key membership check unavailable",
+          describeError(err.cause ?? err),
+        );
         return { session: null, membershipUnavailable: true };
       }
     }
@@ -592,7 +595,10 @@ const app = new Elysia()
           : { session: null, integrationError: result.error };
       } catch (err) {
         if (!(err instanceof MembershipUnavailableError)) throw err;
-        console.error("[signet] integration membership check unavailable", err);
+        console.error(
+          "[signet] integration membership check unavailable",
+          describeError(err.cause ?? err),
+        );
         return { session: null, membershipUnavailable: true };
       }
     }
@@ -795,7 +801,7 @@ if (authEnabled && authConfig) {
         });
         set.headers.location = tx.returnTo || "/dashboard";
       } catch (err) {
-        console.warn("[signet] login failed", err);
+        console.warn("[signet] login failed", describeError(err));
         set.headers.location = "/?auth_error=1";
       }
       return null;
@@ -821,13 +827,13 @@ if (hasDb) {
   // expire first, so nobody is reminded about a request that just expired
   const sweep = async () => {
     await runExpiry(new Date()).catch((err) =>
-      console.warn("[signet] expiry sweep failed", logSafeError(err)),
+      console.warn("[signet] expiry sweep failed", describeError(err)),
     );
     if (reminderHours > 0) {
       await runReminders(db, appBaseUrl, intervalMs, (email, documentId) =>
         sendSigningLink(documentId, email),
       ).catch((err) =>
-        console.warn("[signet] reminder sweep failed", logSafeError(err)),
+        console.warn("[signet] reminder sweep failed", describeError(err)),
       );
     }
   };
