@@ -27,8 +27,8 @@ describe("completion attachments", () => {
   it("names both files after the document, never as a path", () => {
     const files2 = completionAttachments(email.documentName, files);
     expect(files2.map((f) => f.filename)).toEqual([
-      "Lease 2026 27.pdf",
-      "Lease 2026 27 certificate.pdf",
+      "lease-2026-27.pdf",
+      "lease-2026-27-certificate.pdf",
     ]);
     expect(files2.every((f) => f.contentType === "application/pdf")).toBe(true);
   });

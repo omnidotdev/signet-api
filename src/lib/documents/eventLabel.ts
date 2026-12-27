@@ -16,6 +16,8 @@ const EVENT_LABEL: Record<string, string> = {
   "signer.added": "Signer added",
   "signer.removed": "Signer removed",
   "signer.corrected": "Signer updated",
+  "field.revealed": "Sensitive field revealed",
+  "document.downloaded": "Signed copy downloaded",
 };
 
 /** Human label for a provenance event type, sentence case */

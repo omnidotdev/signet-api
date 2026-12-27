@@ -96,6 +96,111 @@ becomes its own sent document. All rows are validated before anything is
 created; a batch with an invalid row is rejected whole (`invalid_rows`, with
 the row indexes).
 
+### Sensitive fields
+
+A text field can be marked sensitive, for a value such as a taxpayer
+identification number (`sensitive: true` on a field in the editor or a
+template). A sensitive field can also require a format: `ssn`
+(`###-##-####`) or `ein` (`##-#######`), checked when the signer submits
+(`422 invalid_format` with the field ids). Required text or checkbox fields
+that share a `groupId` are an either/or choice: filling any one satisfies the
+group (the W-9's SSN and EIN boxes work this way).
+
+A sensitive value is encrypted before it is stored (AES-256-GCM, keys in
+`SIGNET_FIELD_KEYS` as a `version:base64key` list; new values use the highest
+version, older versions stay listed to read older values). Without the key, a
+document with a sensitive field cannot be sent or signed (`503
+sensitive_fields_unavailable`). A sensitive field needs a signed-in sender, so
+an anonymous draft cannot hold one.
+
+The value is shown only masked, the last four digits visible (`***-**-6789`),
+including on the progress copy while others still sign. `GET
+/api/documents/:id` lists the masked values in `sensitiveFields`. A member of
+the document's workspace (the sender, when it has no workspace) can reveal one
+from a signed-in session with `POST /api/documents/:id/fields/:fieldId/reveal`;
+API keys and product integrations cannot. Each reveal is written to the
+provenance ledger (`field.revealed`), never with the value. The value never
+appears in logs, emails, events, URLs, or the account export.
+
+The sealed PDF carries the value, because it is the form. A document with a
+sensitive field is never attached to an email: the completion email links to
+it instead. A workspace member downloads it from a signed-in session, and a
+signer downloads it with a fresh one-time code each time (`POST
+/api/sign/:token/download/code` emails the code, then `POST
+/api/sign/:token/download` with `{ "code": "..." }` returns the file; the plain
+`GET /sign/:token/download` answers `403 code_required`). Every download is
+written to the ledger (`document.downloaded`).
+
+### Built-in templates
+
+Every account can start from the built-in W-9 template (id `w9`), the official
+IRS Form W-9 with its fields placed: name, business name, tax classification,
+address, the SSN or EIN (sensitive), and the Part II signature and date. It is
+listed first in `GET /api/templates` (`builtIn: true`).
+
+### Sending a template with a cover document
+
+`POST /api/templates/:id/send` creates one document from a template (saved or
+built-in) and sends it. An optional `cover` (`{ "title", "text" }`, text in a
+small markdown subset: `#` headings, paragraphs, `-` bullets, `1.` numbered
+items, `**bold**`, `*italic*`, links, and inline code) is laid out as pages
+placed before the template and ends with a signature and date line for the
+first signer:
+
+```json
+{
+  "signers": [{ "name": "Ada Lovelace", "email": "ada@example.com" }],
+  "name": "Acme partner onboarding",
+  "verification": "email_otp",
+  "cover": { "title": "Acme partner agreement", "text": "# Terms\n\n..." }
+}
+```
+
+It answers `201` with `documentId`, `status`, and `documentUrl`; signing links
+are emailed, never returned. `"draft": true` creates it without sending.
+
+An optional `countersign` (`{ "label": "Acme LLC, by Bea Owner" }`, needs a
+`cover`) has the sender countersign the cover: they are added as the last
+signer, with their own signature and date line on the cover under the label
+and no field on the template, and the document is signed in order. The sender
+is emailed their link (the usual signing request) once everyone before them
+has signed, or signs in the app at `/documents/:id/sign`. Without a cover or
+the sender's email it answers `400 invalid_countersign`.
+
+### Product integrations
+
+Other Omni products call Signet on behalf of the person using them, with no
+API key to paste. Each product has its own secret in `SIGNET_INTEGRATION_KEYS`
+(`name:secret`, comma separated) and sends it in `x-signet-integration-key`,
+with the person (`x-signet-owner-id`, `x-signet-owner-email`,
+`x-signet-owner-name`) and the workspace (`x-signet-organization-id`). The
+person must be a member of the workspace, checked with Warden on every request
+(`403 not_a_member`, or a retryable `503`). Mantle uses this to send a
+partner's onboarding (the program agreement plus the W-9, which the sender
+countersigns), and learns of progress from the `signet.signature.completed`,
+`signet.document.completed` and `signet.document.voided` events, which carry
+the document's `organizationId` (and, for a voided one, the `reason`) but
+never a field value.
+
+An integration may send an `idempotency-key` header (up to 255 printable
+characters) with `POST /api/templates/:id/send`. A repeat of the key from the
+same integration in the same workspace within 24 hours answers `200` with the
+document the first request created and `"replayed": true`, emailing no one
+again, so a retry after a timeout never sends a second request. A repeat while
+the first is still running answers `409 idempotency_in_progress` (retry
+shortly).
+
+To catch up on events it missed, an integration may read, with its key and
+`x-signet-organization-id` alone (no person):
+
+- `GET /api/integrations/documents/:id`: the document's `status`,
+  `completedAt`, and each signer's `orderIndex`, `status` and `signedAt` (no
+  name, email, or field value)
+- `GET /api/integrations/idempotency-keys/:key`: the `documentId` and `status`
+  of the document its idempotent send created
+
+Both answer `404` for a document or key the workspace does not hold.
+
 ### Document versions
 
 A signed document is never edited. To change a contract, upload the new file to
@@ -123,7 +228,8 @@ Each signature sends email: until the last one, the signer gets a receipt
 and the sender hears who signed and who is left (in order, the next signer
 also gets their link). The last signature sends every signer and the sender
 the finished document, with the signed PDF and its Certificate of Completion
-attached (or the link alone if the files are too large to attach).
+attached (or the link alone if the files are too large to attach, or if the
+document holds a sensitive field).
 
 While a document is out for signature, its preview and each later signer's
 copy show the signatures collected so far. Only the sealed PDF, produced once
@@ -148,8 +254,8 @@ part from `GET /account-export/:userId?personalWorkspaceId=<id>`, called with
 refused). It lists the person's saved signature, templates, API keys, and
 documents sent outside a workspace, and every document in their personal
 workspace with its signers, fields, and audit trail. It never carries a signing
-link, access code, one-time code, key secret, or PDF bytes, and is streamed as
-it is read.
+link, access code, one-time code, key secret, sensitive field value (only its
+mask), or PDF bytes, and is streamed as it is read.
 
 ## Try it
 
@@ -158,6 +264,10 @@ bun install
 bun test        # signing + provenance unit tests
 bun run demo    # writes a signed PDF to ~/Downloads/signet-demo
 ```
+
+### Client IP behind a proxy
+
+The audit trail records each signer's IP. By default it is the right-most `X-Forwarded-For` entry, which the reverse proxy in front of the API (or signet-app) sets, and the socket address without one. A header such as `CF-Connecting-IP` is believed only when `TRUSTED_PROXY_HEADERS` names it (comma-separated, or `none`), because any client can send it: set `TRUSTED_PROXY_HEADERS=cf-connecting-ip` behind Cloudflare. Unset, it is trusted only on Kubernetes, where hosted Signet runs behind the Fractal edge; on your own Kubernetes cluster without Cloudflare, set `none`. Set `TRUSTED_PROXY_HOPS` when more than one proxy appends to `X-Forwarded-For`, or `TRUSTED_PROXY_HOPS=0` when nothing sits in front of the API, so only the socket address is used.
 
 ## Roadmap (see plan)
 

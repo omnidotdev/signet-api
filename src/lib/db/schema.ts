@@ -9,6 +9,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -165,6 +166,17 @@ export const field = pgTable("field", {
   dateFormat: text("date_format"),
   /** sender-chosen ink for this field's mark, as #rrggbb; null uses the default */
   color: text("color"),
+  /**
+   * a text field holding a sensitive value (a tax ID): its value is sealed in
+   * valueEncrypted and `value` only ever holds the mask (last 4 digits shown)
+   */
+  sensitive: boolean("sensitive").notNull().default(false),
+  /** the format a sensitive value must match: ssn | ein, null for any text */
+  format: text("format"),
+  /** the sealed value of a sensitive field (see fieldCipher), null until signed */
+  valueEncrypted: text("value_encrypted"),
+  /** the field key version that sealed valueEncrypted, so keys can rotate */
+  valueKeyVersion: integer("value_key_version"),
 });
 
 /** A field stored on a reusable template: its position plus how it behaves */
@@ -186,6 +198,10 @@ export interface TemplateField {
   groupId?: string | null;
   dateFormat?: string | null;
   color?: string | null;
+  /** a text field holding a sensitive value (see field.sensitive) */
+  sensitive?: boolean;
+  /** the format a sensitive value must match: ssn | ein */
+  format?: string | null;
 }
 
 /** A reusable document + field layout an owner can start new documents from */
@@ -255,8 +271,42 @@ export const apiKey = pgTable(
   (t) => [index("api_key_owner_idx").on(t.ownerId)],
 );
 
+/**
+ * An idempotency key a product integration sent with a template send, so a
+ * retried request (say, after a timeout) returns the document the first one
+ * created instead of creating and emailing a second. Scoped to the
+ * integration and workspace; a key without a document is a send still in
+ * flight
+ */
+export const idempotencyKey = pgTable(
+  "idempotency_key",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    /** the integration that sent it, as named in SIGNET_INTEGRATION_KEYS */
+    integration: text("integration").notNull(),
+    /** workspace (Gatekeeper organization) the send was for */
+    organizationId: text("organization_id").notNull(),
+    key: text("key").notNull(),
+    /** the document the first request created, null while it is in flight */
+    documentId: uuid("document_id").references(() => document.id, {
+      onDelete: "cascade",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("idempotency_key_scope_idx").on(
+      t.integration,
+      t.organizationId,
+      t.key,
+    ),
+  ],
+);
+
 export type Document = typeof document.$inferSelect;
 export type ApiKey = typeof apiKey.$inferSelect;
+export type IdempotencyKey = typeof idempotencyKey.$inferSelect;
 export type Field = typeof field.$inferSelect;
 export type Signer = typeof signer.$inferSelect;
 export type SignatureEventRow = typeof signatureEvent.$inferSelect;

@@ -43,12 +43,13 @@ describe("signet event builders", () => {
     expect(e.data).not.toHaveProperty("fieldCount");
   });
 
-  test("signature.completed identifies the signer within the document", () => {
+  test("signature.completed identifies the signer within the document and workspace", () => {
     const e = signatureCompletedEvent({
       documentId: "doc-3",
       signerId: "sgn-9",
       signerName: "Ada Lovelace",
       ownerId: "owner-1",
+      organizationId: "org-1",
     });
     expect(e.type).toBe("signet.signature.completed");
     expect(e.subject).toBe("doc-3");
@@ -57,7 +58,18 @@ describe("signet event builders", () => {
       signerId: "sgn-9",
       signerName: "Ada Lovelace",
       ownerId: "owner-1",
+      organizationId: "org-1",
     });
+  });
+
+  test("signature.completed on a document with no workspace says so", () => {
+    const e = signatureCompletedEvent({
+      documentId: "doc-3",
+      signerId: "sgn-9",
+      signerName: "Ada Lovelace",
+      ownerId: null,
+    });
+    expect(e.data.organizationId).toBeNull();
   });
 
   test("document.completed reports the final signer count", () => {
@@ -72,10 +84,37 @@ describe("signet event builders", () => {
     expect(e.data).not.toHaveProperty("signingMode");
   });
 
-  test("document.voided is minimal", () => {
-    const e = documentVoidedEvent({ documentId: "doc-5", ownerId: null });
+  test("document.voided says why, with the workspace", () => {
+    const e = documentVoidedEvent({
+      documentId: "doc-5",
+      ownerId: null,
+      organizationId: "org-1",
+      reason: "declined",
+    });
     expect(e.type).toBe("signet.document.voided");
     expect(e.subject).toBe("doc-5");
-    expect(e.data).toEqual({ documentId: "doc-5", ownerId: null });
+    expect(e.data).toEqual({
+      documentId: "doc-5",
+      ownerId: null,
+      organizationId: "org-1",
+      reason: "declined",
+    });
+  });
+
+  test("document.completed names the workspace for consumers", () => {
+    const e = documentCompletedEvent({
+      documentId: "doc-6",
+      name: "W-9",
+      ownerId: "owner-1",
+      organizationId: "org-1",
+      signerCount: 1,
+    });
+    expect(e.data).toEqual({
+      documentId: "doc-6",
+      name: "W-9",
+      ownerId: "owner-1",
+      organizationId: "org-1",
+      signerCount: 1,
+    });
   });
 });

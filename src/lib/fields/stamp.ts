@@ -37,6 +37,12 @@ export interface StampField {
    * signatureFonts); ignored for every other field type and for drawn images
    */
   font?: string | null;
+  /**
+   * the format of a sensitive value (ssn | ein): its characters are spread
+   * evenly across the box, one per cell, the way tax forms print a number in
+   * a row of boxes
+   */
+  format?: string | null;
 }
 
 /**
@@ -229,6 +235,29 @@ export const stampFields = async (
 
     const text = field.value;
     if (!text) continue;
+
+    if (field.format === "ssn" || field.format === "ein") {
+      // one character centered in each equal cell across the box
+      const font = await plain();
+      const cell = field.width / text.length;
+      let size = textSize(field.height);
+      while (size > 6 && font.widthOfTextAtSize("8", size) > cell * 0.9) {
+        size -= 0.5;
+      }
+      const baseline = field.y + (field.height - size * 0.72) / 2;
+      [...text].forEach((ch, i) => {
+        const w = font.widthOfTextAtSize(ch, size);
+        page.drawText(ch, {
+          x: field.x + cell * i + (cell - w) / 2,
+          y: baseline,
+          size,
+          font,
+          color: ink,
+        });
+      });
+      continue;
+    }
+
     const isMark = field.type === "signature" || field.type === "initials";
     const hand = isMark ? await handwriting(field.font, text) : null;
     const font = hand ?? (isMark ? await script() : await plain());

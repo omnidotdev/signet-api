@@ -33,6 +33,11 @@ export interface Session {
    * interactive session; key management itself refuses such sessions
    */
   apiKeyId?: string;
+  /**
+   * set when another Omni product called on this person's behalf (see
+   * integrations); like an API key, never an interactive session
+   */
+  integration?: string;
 }
 
 /** The in-flight OIDC login carried in the transaction cookie */

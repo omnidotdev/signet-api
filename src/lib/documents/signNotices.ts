@@ -18,12 +18,20 @@ const sameEmail = (a: string | null, b: string | null) =>
 /**
  * The emails a signature sets off. While others still have to sign, the signer
  * gets a receipt, the sender hears who signed and who is left, and in a
- * sequential flow the next signer gets their link. Once everyone has signed,
+ * sequential flow the next signer gets their link (a sender who signs next,
+ * such as one countersigning, gets only that link). Once everyone has signed,
  * every signer and the sender get the finished document
  */
 export const signNotices = (
   result: SignResult,
   appBaseUrl: string,
+  options?: {
+    /**
+     * the document holds a sensitive value: completion emails link to it and
+     * never attach it
+     */
+    protected?: boolean;
+  },
 ): SignNotice[] => {
   if (!result.ok) return [];
   const notices: SignNotice[] = [];
@@ -53,8 +61,13 @@ export const signNotices = (
         },
       });
     }
-    // a sender signing their own document already knows
-    if (ownerEmail && !sameEmail(ownerEmail, signer.email)) {
+    // a sender signing their own document already knows, and a sender who
+    // signs next hears it from their own signing link
+    if (
+      ownerEmail &&
+      !sameEmail(ownerEmail, signer.email) &&
+      !sameEmail(ownerEmail, result.notifySigner?.email ?? null)
+    ) {
       notices.push({
         kind: "progress",
         email: {
@@ -79,6 +92,7 @@ export const signNotices = (
           recipientName: s.name,
           documentName,
           downloadUrl: `${appBaseUrl}/sign/${s.signToken}`,
+          protected: options?.protected === true,
         },
       });
     }
@@ -91,6 +105,7 @@ export const signNotices = (
           recipientName: "there",
           documentName,
           downloadUrl: `${appBaseUrl}/documents/${result.documentId}`,
+          protected: options?.protected === true,
         },
       });
     }

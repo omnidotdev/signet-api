@@ -7,6 +7,7 @@
 import { and, asc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { document, signer } from "../db/schema.ts";
+import { emitDocumentVoided } from "../events/signetEvents.ts";
 import type { CanceledRecipient, RequestSender } from "./cancellation.ts";
 import { awaitingSigners, pendingCancellation } from "./cancellation.ts";
 import { appendProvenance } from "./documentService.ts";
@@ -131,6 +132,8 @@ export const expireDue = async (
       id: document.id,
       name: document.name,
       ownerEmail: document.ownerEmail,
+      ownerId: document.ownerId,
+      organizationId: document.organizationId,
     })
     .from(document)
     .where(and(eq(document.status, "sent"), lte(document.expiresAt, now)));
@@ -149,6 +152,12 @@ export const expireDue = async (
     await appendProvenance(db, doc.id, {
       type: "document.expired",
       data: {},
+    });
+    emitDocumentVoided({
+      documentId: doc.id,
+      ownerId: doc.ownerId,
+      organizationId: doc.organizationId,
+      reason: "expired",
     });
     const signers = await db
       .select({ name: signer.name, status: signer.status })
